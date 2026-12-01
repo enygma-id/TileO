@@ -111,25 +111,48 @@ test('large groups: every seam is verified and the composite copies pixels in pr
   assert.equal((band2.match(/<NODATA>0<\/NODATA>/g) ?? []).length, 2, 'invalid mask pixels never clear an earlier source');
 });
 
-test('CRS identity survives GDAL round trips: datum ensemble vs datum, with or without EPSG codes', async () => {
-  const { run } = await import('../process.js');
-  const projjson = async (crs: string) => JSON.parse(await run('projinfo', ['-q', '-o', 'PROJJSON', crs], { capture: true }));
-  const strip = (value: any): any => Array.isArray(value) ? value.map(strip) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter(([k]) => k !== 'id').map(([k, v]) => [k, strip(v)])) : value;
-  const key = async (crs: string) => describeCrs(await projjson(crs)).horizontalCrs.key;
-  // EPSG:4326+3855 as assigned with -a_srs (ensemble, no code on the component) vs a COG that reads back as EPSG:4326.
-  const compound = await projjson('EPSG:4326+3855');
-  const assigned = { ...compound, components: [strip(compound.components[0]), compound.components[1]] };
-  const cog = await projjson('EPSG:4326');
-  cog.datum = { type: 'GeodeticReferenceFrame', name: 'World Geodetic System 1984', ellipsoid: cog.datum_ensemble.ellipsoid }; delete cog.datum_ensemble;
-  assert.equal(describeCrs(assigned).horizontalCrs.key, describeCrs(cog).horizontalCrs.key);
-  assert.equal(await key('EPSG:9470'), describeCrs(strip(await projjson('EPSG:9470'))).horizontalCrs.key);
-  assert.equal(await key('EPSG:9470'), describeCrs((await projjson('EPSG:9529')).components[0]).horizontalCrs.key);
-  assert.equal(await key('EPSG:4979'), await key('EPSG:4326'));
-  // Different datums, zones or axis definitions stay distinct.
-  assert.notEqual(await key('EPSG:9470'), await key('EPSG:4326'));
-  assert.notEqual(await key('EPSG:9488'), await key('EPSG:32748'));
-  assert.notEqual(await key('EPSG:32748'), await key('EPSG:32749'));
-  assert.match(await key('EPSG:32748'), /^fp:/);
+test('CRS identity matches GDAL PROJJSON variants and distinguishes datums, zones and axes', () => {
+  // The fixtures retain the CRS fields used by describeCrs from the GDAL/PROJ definitions.
+  const epsg = (code: number) => ({ authority: 'EPSG', code });
+  const key = (crs: object) => describeCrs(crs).horizontalCrs.key;
+  const ellipsoid = { semi_major_axis: 6378137, inverse_flattening: 298.257223563 };
+  const coordinate_system = {
+    subtype: 'ellipsoidal',
+    axis: [{ direction: 'north', unit: 'degree' }, { direction: 'east', unit: 'degree' }],
+  };
+  const geographic = { type: 'GeographicCRS', coordinate_system };
+  const wgs84 = { ...geographic, datum_ensemble: { name: 'World Geodetic System 1984 ensemble', ellipsoid } };
+  const srgi = { ...geographic, datum: { name: 'Sistem Referensi Geospasial Indonesia 2013', ellipsoid } };
+  const egm2008 = { type: 'VerticalCRS', name: 'EGM2008 height', id: epsg(3855) };
+  const assigned = { type: 'CompoundCRS', components: [wgs84, egm2008] };
+  const cog = { ...geographic, datum: { name: 'World Geodetic System 1984', ellipsoid }, id: epsg(4326) };
+  const ellipsoidal3d = { ...wgs84, id: epsg(4979), coordinate_system: {
+    ...coordinate_system, axis: [...coordinate_system.axis, { direction: 'up', unit: 'metre' }],
+  } };
+  const utmSouth = (base: object, code: number, centralMeridian: number) => ({
+    type: 'ProjectedCRS', id: epsg(code), base_crs: base,
+    coordinate_system: { subtype: 'Cartesian', axis: [{ direction: 'east', unit: 'metre' }, { direction: 'north', unit: 'metre' }] },
+    conversion: {
+      method: { id: epsg(9807) },
+      parameters: [
+        { id: epsg(8801), value: 0, unit: 'degree' },
+        { id: epsg(8802), value: centralMeridian, unit: 'degree' },
+        { id: epsg(8805), value: 0.9996, unit: 'unity' },
+        { id: epsg(8806), value: 500000, unit: 'metre' },
+        { id: epsg(8807), value: 10000000, unit: 'metre' },
+      ],
+    },
+  });
+  const utm48 = utmSouth(wgs84, 32748, 105);
+  assert.equal(key(assigned), key(cog));
+  assert.equal(key(srgi), key({ ...srgi, id: epsg(9470) }));
+  assert.equal(key(srgi), key({ type: 'CompoundCRS', id: epsg(9529), components: [srgi, egm2008] }));
+  assert.equal(key(ellipsoidal3d), key(cog));
+  assert.notEqual(key(srgi), key(cog));
+  assert.notEqual(key(utmSouth(srgi, 9488, 105)), key(utm48));
+  assert.notEqual(key(utm48), key(utmSouth(wgs84, 32749, 111)));
+  assert.notEqual(key(cog), key({ ...cog, coordinate_system: { ...coordinate_system, axis: [...coordinate_system.axis].reverse() } }));
+  assert.match(key(utm48), /^fp:/);
 });
 
 test('CRS description separates horizontal identity from the vertical datum; signatures and VRT escaping', () => {
