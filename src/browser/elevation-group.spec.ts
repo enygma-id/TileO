@@ -28,6 +28,7 @@ test('elevation group: create with the Upload file switch, prepare a file withou
     await expect(page.locator('#eg-create')).toBeVisible();
     await expect(page.locator('#dataset-picker')).toBeHidden();
     await expect(page.locator('#input-source-tabs .source-tab')).toHaveCount(2);
+    await expect(page.getByRole('button', { name: 'New elevation group', exact: true })).toHaveCount(0);
     await page.locator('#eg-name').fill(groupName);
     await page.locator('#eg-files').setInputFiles(files);
     const composer = page.locator('#eg-composer');
@@ -35,6 +36,13 @@ test('elevation group: create with the Upload file switch, prepare a file withou
     await expect(composer.locator('.eg-file.eg-ready')).toHaveCount(2, { timeout: 30000 });
     const held = composer.locator('.eg-file.eg-held');
     await expect(held).toHaveCount(1);
+    const draftCard = page.locator('#eg-list .eg-group').filter({ hasText: groupName });
+    await expect(draftCard).toHaveCount(0);
+    await page.locator('#eg-toggle-row').click();
+    await expect(composer).toBeHidden();
+    await draftCard.getByRole('button', { name: 'Continue editing' }).click();
+    await expect(composer).toBeVisible();
+    await expect(draftCard).toHaveCount(0);
     await expect(held).toContainText('kidul_dtm_east.tif');
     await expect(composer.locator('.eg-check')).toContainText('1 need preparation');
     await held.getByRole('button', { name: 'Assign CRS…' }).click();
@@ -103,9 +111,14 @@ test('elevation group: create with the Upload file switch, prepare a file withou
     await expect(page.locator('#preview-name')).toContainText('DTM Terrain-RGB', { timeout: 15000 });
     await expect(page.locator('#preview-state')).toHaveText('Dataset loaded');
     await page.screenshot({ path: join(process.env.TILEO_SCREENSHOT_DIR ?? dir, 'elevation-group-terrain.png'), fullPage: true });
-    await expect(page.locator('#jobs')).toContainText('DTM Terrain-RGB', { timeout: 15000 });
+    await expect(page.locator('#jobs')).not.toContainText('DTM Terrain-RGB');
+    await output.getByLabel('More actions for DTM Terrain-RGB').click();
+    await expect(output.getByRole('link', { name: 'Download ZIP' })).toBeVisible();
+    await output.getByRole('button', { name: 'View log' }).click();
+    await expect(page.locator('#log-dialog')).toBeVisible();
+    await page.locator('#close-log').click();
     // Revise: a new draft with the same files, kinds and declarations; add a tile north of the west DTM.
-    await card.locator('.eg-more summary').click();
+    await card.getByLabel('More group actions').click();
     await card.getByRole('button', { name: /^Revise/ }).click();
     await expect(composer).toBeVisible();
     await expect(composer.locator('.eg-composer-head')).toContainText(`${groupName} (rev 2)`);
@@ -121,7 +134,7 @@ test('elevation group: create with the Upload file switch, prepare a file withou
     await expect(revised.locator('.badge')).toHaveText('READY', { timeout: 60000 });
     await expect(card).toContainText('Superseded by');
     // Reprocess: the same sources and settings as another revision.
-    await card.locator('.eg-more summary').click();
+    await card.getByLabel('More group actions').click();
     await card.getByRole('button', { name: /^Reprocess/ }).click();
     await expect(byName(`${groupName} (rev 3)`)).toHaveCount(1, { timeout: 10000 });
     await expect(byName(`${groupName} (rev 3)`).locator('.badge')).toHaveText('READY', { timeout: 60000 });
@@ -130,7 +143,7 @@ test('elevation group: create with the Upload file switch, prepare a file withou
     await expect(page.locator('#jobs')).not.toContainText('elevation group');
     for (let remaining = 3; remaining > 0; remaining--) {
       const target = page.locator('.eg-group', { hasText: groupName }).first();
-      await target.locator('.eg-more summary').click();
+      await target.getByLabel('More group actions').click();
       await target.getByTitle('Delete group, sources and outputs').click();
       await expect(page.locator('.eg-group', { hasText: groupName })).toHaveCount(remaining - 1, { timeout: 10000 });
     }
@@ -228,7 +241,7 @@ test('elevation group: sidecars, ZIP archive and S3 prefix import', async ({ pag
     await page.screenshot({ path: join(process.env.TILEO_SCREENSHOT_DIR ?? dir, 'elevation-group-ingest.png'), fullPage: true });
     await composer.getByRole('button', { name: 'Close' }).click();
     const card = page.locator('.eg-group').filter({ has: page.locator('.job-head strong').getByText(groupName, { exact: true }) });
-    await card.locator('.eg-more summary').click();
+    await card.getByLabel('More group actions').click();
     await card.getByTitle('Delete group, sources and outputs').click();
     await expect(card).toHaveCount(0, { timeout: 10000 });
     expect(errors).toEqual([]);

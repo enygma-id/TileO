@@ -1731,8 +1731,9 @@ function getJobDownloadOptions(job: Job): DownloadOption[] {
 
 function renderJobs(jobs?: Job[]) {
   if (jobs) {
-    const serialized = JSON.stringify(jobs);
-    if (serialized !== lastJobs) { lastJobs = serialized; allJobs = jobs.filter(job => job.options.pipeline !== 'elevation-group'); }
+    const listedJobs = jobs.filter(job => job.options.pipeline !== 'elevation-group' && !job.options.groupLayer);
+    const serialized = JSON.stringify(listedJobs);
+    if (serialized !== lastJobs) { lastJobs = serialized; allJobs = listedJobs; }
   }
   const query = element<HTMLInputElement>('job-search').value.trim().toLowerCase();
   const filtered = allJobs.filter(job => !query || [job.id, job.projectName, job.filename, job.status, job.stage, job.code, job.error].some(value => value?.toLowerCase().includes(query)));
@@ -1767,21 +1768,22 @@ function renderJobs(jobs?: Job[]) {
   for (const job of visibleJobs) {
     const article = document.createElement('article'); article.className = 'job';
     const isOnMap = onMapIds.has(job.id);
+    const head = document.createElement('div'); head.className = 'job-head';
+    const corner = document.createElement('div'); corner.className = 'job-corner';
     if (isOnMap) {
       article.classList.add('is-active');
-      const pinBar = document.createElement('div'); pinBar.className = 'job-pinbar';
-      const pin = document.createElement('span'); pin.className = 'job-pin';
-      pin.append(iconEl('map-location-dot'), document.createTextNode(' Showing on map'));
       const unpin = document.createElement('button'); unpin.type = 'button';
       unpin.className = 'job-unpin'; unpin.title = 'Remove this job from the map';
       unpin.append(iconEl('xmark'), document.createTextNode(' Remove'));
       unpin.onclick = () => jobMapLayers.has(job.id) ? removeJobMapLayer(job.id) : element<HTMLButtonElement>('btn-clear-preview').click();
-      pinBar.append(pin, unpin); article.append(pinBar);
+      corner.append(unpin);
     } else if (pinnedJobs.length && !browseHeadingAdded) {
       const heading = textNode('div', query ? 'Matching jobs' : 'Other jobs', 'jobs-section-label');
       list.append(heading); browseHeadingAdded = true;
     }
-    const head = document.createElement('div'); head.className = 'job-head';
+    corner.append(jobMenu(job));
+    head.append(statusBadge(job.status), corner);
+    article.append(head);
     const displayName = job.projectName ?? job.filename;
     const title = document.createElement('div'); title.className = 'job-title';
     const name = textNode('strong', displayName);
@@ -1790,33 +1792,40 @@ function renderJobs(jobs?: Job[]) {
     copyName.title = 'Copy name';
     copyName.setAttribute('aria-label', 'Copy name');
     title.append(name, copyName);
-    const corner = document.createElement('span'); corner.className = 'job-corner';
-    corner.append(statusBadge(job.status), jobMenu(job));
-    head.append(title, corner); article.append(head);
+    article.append(title);
     if (job.projectName) {
-      const sourceName = textNode('p', job.filename, 'hint job-source-name');
+      const sourceName = textNode('p', job.filename, 'job-source-name');
       sourceName.title = job.filename;
       article.append(sourceName);
     }
-    const identity = document.createElement('div'); identity.className = 'job-identity';
-    const id = textNode('code', job.id);
-    id.title = job.id;
-    identity.append(id, button('Copy ID', () => copyJobValue(job.id, 'Job ID'), 'job-copy', 'copy'));
-    article.append(identity);
-    article.append(textNode('p', `${job.source?.kind === 's3' ? 'S3 · ' : job.source?.kind === 'url' ? 'URL · ' : ''}${bytes(job.size)} · ${job.options.pipeline === 'elevation' ? job.options.elevationOutput !== 'cog' ? `COG + ${job.options.elevationOutput}` : 'Elevation COG' : job.options.pipeline === 'scientific' ? job.options.scientificOutput === 'encoded-tiles' ? 'Encoded raster PNG' : 'Scientific COG' : job.filename.toLowerCase().endsWith('.glb') ? '3D Tiles' : `Zoom ${job.options.minZoom}–${job.options.maxZoom}`} · ${new Date(job.created).toLocaleString()}`, 'hint'));
-    if (job.status === 'SUCCEEDED' && job.metadata && typeof job.metadata === 'object') {
-      const meta = job.metadata as { tileCount?: unknown; minZoom?: unknown; maxZoom?: unknown; maxTileBytes?: unknown; totalTileBytes?: unknown; cogBytes?: unknown; minKeptPct?: unknown; batch?: { active?: unknown; stream?: unknown; mode?: unknown; normalization?: unknown; featureCount?: unknown; batchCount?: unknown; fallback?: unknown } };
+    const meta = job.status === 'SUCCEEDED' ? job.metadata : null;
+    const hasZoom = typeof meta?.minZoom === 'number' && typeof meta.maxZoom === 'number';
+    const kind = job.options.pipeline === 'elevation'
+      ? (job.options.elevationOutput === 'cog' ? 'Elevation COG' : `COG + ${job.options.elevationOutput}`)
+      : job.options.pipeline === 'scientific'
+        ? (job.options.scientificOutput === 'encoded-tiles' ? 'Encoded raster PNG' : 'Scientific COG')
+        : job.options.model3dArchive || job.filename.toLowerCase().endsWith('.glb') ? '3D Tiles' : '';
+    const summary = document.createElement('div'); summary.className = 'job-facts';
+    const source = job.source?.kind === 's3' ? 'S3' : job.source?.kind === 'url' ? 'URL' : '';
+    if (kind) summary.append(textNode('span', kind));
+    else if (!hasZoom) summary.append(textNode('span', `Zoom ${job.options.minZoom}–${job.options.maxZoom}`));
+    summary.append(textNode('span', `${source ? `${source} · ` : ''}${fmtSize(job.size)} input`));
+    const created = textNode('time', new Date(job.created).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })) as HTMLTimeElement;
+    created.dateTime = job.created;
+    summary.append(created);
+    article.append(summary);
+    if (meta) {
       const parts: string[] = [];
       const outBytes = typeof meta.totalTileBytes === 'number' && meta.totalTileBytes > 0
-        ? meta.totalTileBytes + (typeof meta.cogBytes === 'number' && meta.cogBytes > 0 ? meta.cogBytes : 0)
+        ? meta.totalTileBytes + (typeof meta.cogBytes === 'number' ? Math.max(0, meta.cogBytes) : 0)
         : typeof meta.cogBytes === 'number' && meta.cogBytes > 0 ? meta.cogBytes : 0;
-      if (outBytes > 0) parts.push(`output ${fmtSize(outBytes)}`);
       if (typeof meta.tileCount === 'number') parts.push(`${meta.tileCount.toLocaleString()} tiles`);
-      if (typeof meta.minZoom === 'number' && typeof meta.maxZoom === 'number') parts.push(`Zoom ${meta.minZoom}–${meta.maxZoom}`);
+      if (hasZoom) parts.push(`Zoom ${meta.minZoom}–${meta.maxZoom}`);
+      if (outBytes > 0) parts.push(`${fmtSize(outBytes)} output`);
       if (typeof meta.maxTileBytes === 'number' && meta.maxTileBytes > 0) parts.push(`largest ${formatTileBytes(meta.maxTileBytes)}/tile`);
       if (typeof meta.minKeptPct === 'number' && meta.minKeptPct < 100) parts.push(`thinned to ${meta.minKeptPct}% at low zooms`);
       if (meta.batch && typeof meta.batch === 'object') {
-        const b = meta.batch;
+        const b = meta.batch as Record<string, unknown>;
         if (b.active === true) {
           const how = b.stream === true ? 'stream' : 'file';
           const norm = typeof b.normalization === 'string' ? ` ${b.normalization}` : '';
@@ -1825,10 +1834,27 @@ function renderJobs(jobs?: Job[]) {
           parts.push(`batch ${how}${norm}${feats}${batches}`);
         } else if (typeof b.fallback === 'string' && b.fallback) parts.push(`fallback ${b.fallback}`);
       }
-      if (parts.length) article.append(textNode('p', parts.join(' · '), 'hint result'));
+      if (parts.length) {
+        const result = document.createElement('div'); result.className = 'job-facts job-result';
+        result.append(...parts.map(part => textNode('span', part)));
+        article.append(result);
+      }
     }
-    article.append(textNode('p', job.stage, 'stage'));
-    if (job.status === 'RUNNING') { const p = document.createElement('progress'); p.max = 100; p.value = job.progress; p.setAttribute('aria-label', `Completed stages: ${job.progress}%`); article.append(p); const eta = etaText(job); if (eta) article.append(textNode('p', eta, 'hint')); }
+    if (job.status === 'RUNNING') {
+      const progress = document.createElement('div'); progress.className = 'job-progress';
+      const progressLabel = document.createElement('div'); progressLabel.className = 'job-progress-label';
+      progressLabel.append(textNode('span', job.stage), textNode('span', `${job.progress}%`));
+      const bar = document.createElement('progress');
+      bar.max = 100;
+      bar.value = job.progress;
+      bar.setAttribute('aria-label', `Processing progress: ${job.progress}%`);
+      progress.append(progressLabel, bar);
+      const eta = etaText(job);
+      if (eta) progress.append(textNode('p', eta, 'job-eta'));
+      article.append(progress);
+    } else if (job.stage && job.stage.toUpperCase() !== job.status && !(job.status === 'SUCCEEDED' && job.stage === 'Complete')) {
+      article.append(textNode('p', job.stage, 'stage'));
+    }
     if (job.error) article.append(textNode('p', `${job.code}: ${job.error}`, 'error'));
     const actions = document.createElement('div'); actions.className = 'job-toolbar';
     const main = document.createElement('div'); main.className = 'job-tools';
@@ -1846,15 +1872,6 @@ function renderJobs(jobs?: Job[]) {
       }, `job-preview${isOnMap ? ' active' : ''}`, isOnMap ? 'crosshairs' : 'layer-group');
       previewBtn.title = isOnMap ? 'Center the map on this result' : exclusivePreview ? 'Open this dedicated preview; current job layers will be cleared' : 'Add this result without removing existing job layers';
       main.append(previewBtn);
-      if (job.options.scientificOutput === 'encoded-tiles') {
-        const metadataLink = document.createElement('a');
-        metadataLink.className = 'secondary job-action';
-        metadataLink.href = `/api/jobs/${job.id}/tilejson`;
-        metadataLink.target = '_blank';
-        metadataLink.rel = 'noopener';
-        metadataLink.textContent = 'TileJSON';
-        main.append(metadataLink);
-      }
       // Short visible label keeps one tidy row; the full name stays available
       // to assistive tech (and the existing browser test) via aria-label.
       const fullLabel = ['elevation', 'scientific'].includes(String(job.metadata?.kind)) ? job.metadata?.kind === 'elevation' && job.options.elevationOutput !== 'cog' ? 'Download elevation' : 'Download COG' : job.metadata?.kind === 'model3d' ? 'Download 3D Tiles' : job.options.exportPmtiles && job.options.scientificOutput !== 'encoded-tiles' ? 'Download tiles' : 'Download MBTiles';
@@ -1917,8 +1934,22 @@ function renderJobs(jobs?: Job[]) {
         group.append(toggleBtn, menu);
         main.append(group);
       }
+      if (job.options.scientificOutput === 'encoded-tiles') {
+        const metadataLink = document.createElement('a');
+        metadataLink.className = 'secondary job-action';
+        metadataLink.href = `/api/jobs/${job.id}/tilejson`;
+        metadataLink.target = '_blank';
+        metadataLink.rel = 'noopener';
+        metadataLink.textContent = 'TileJSON';
+        main.append(metadataLink);
+      }
     }
     actions.append(main);
+    const identity = document.createElement('div'); identity.className = 'job-identity';
+    const id = textNode('code', job.id);
+    id.title = job.id;
+    identity.append(id, button('Copy ID', () => copyJobValue(job.id, 'Job ID'), 'job-copy', 'copy'));
+    actions.append(identity);
     article.append(actions); list.append(article);
   }
 }
@@ -2062,6 +2093,19 @@ function openLandingSample(job: Job) {
     queueMicrotask(() => element('copy-landing-sample').focus());
   }
 }
+async function viewJobLog(id: string) {
+  element('log-text').textContent = await (await api(`/api/jobs/${id}/log`)).text();
+  element<HTMLDialogElement>('log-dialog').showModal();
+}
+
+async function deleteJob(id: string, name: string) {
+  if (!window.confirm(`Delete ${name} and its generated files?`)) return;
+  await api(`/api/jobs/${id}`, { method: 'DELETE' });
+  if (jobMapLayers.has(id)) removeJobMapLayer(id);
+  else if (activeJob?.id === id) element<HTMLButtonElement>('btn-clear-preview').click();
+  await refresh();
+}
+
 function jobMenu(job: Job) {
   const wrap = document.createElement('span');
   wrap.className = 'menu-wrap';
@@ -2091,16 +2135,8 @@ function jobMenu(job: Job) {
       }));
       */
     }
-    menu.append(menuItem('file-lines', 'View log', async () => {
-      element('log-text').textContent = await (await api(`/api/jobs/${job.id}/log`)).text(); element<HTMLDialogElement>('log-dialog').showModal();
-    }));
-    if (['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(job.status)) menu.append(menuItem('trash', 'Delete', async () => {
-      if (!window.confirm(`Delete ${job.filename} and its generated files?`)) return;
-      await api(`/api/jobs/${job.id}`, { method: 'DELETE' });
-      if (jobMapLayers.has(job.id)) removeJobMapLayer(job.id);
-      else if (activeJob?.id === job.id) element<HTMLButtonElement>('btn-clear-preview').click();
-      await refresh();
-    }, true));
+    menu.append(menuItem('file-lines', 'View log', () => viewJobLog(job.id)));
+    if (['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(job.status)) menu.append(menuItem('trash', 'Delete', () => deleteJob(job.id, job.filename), true));
     wrap.append(menu);
     menu.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true });
   }
@@ -3397,7 +3433,17 @@ window.addEventListener('resize', () => map?.resize());
 
 updateDatasetFormState();
 void initMap();
-initElevationGroups({ api, notice, getMap: () => map, readOnly: () => productionReadOnly, previewCog: (job, url) => preview(job as unknown as Job, url), previewTiles: (job, url) => preview(job as unknown as Job, undefined, url), previewJob: async id => { const job = await (await api(`/api/jobs/${id}`)).json() as Job; await preview(job); } });
+async function getJob(id: string): Promise<Job> {
+  return (await api(`/api/jobs/${id}`)).json();
+}
+initElevationGroups({
+  api, notice, getMap: () => map, readOnly: () => productionReadOnly,
+  previewCog: (job, url) => preview(job as unknown as Job, url),
+  previewTiles: (job, url) => preview(job as unknown as Job, undefined, url),
+  previewJob: async id => { await preview(await getJob(id)); },
+  benchmarkJob: async id => { await benchmarkJob(await getJob(id)); },
+  viewJobLog, deleteJob, copyJobValue,
+});
 await refresh(); setInterval(() => void refresh(), 2500);
 
 

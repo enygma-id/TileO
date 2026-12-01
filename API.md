@@ -193,6 +193,10 @@ GET    /api/jobs/:id/tiles/:z/:x/:y
 
 Only `SUCCEEDED` jobs expose downloads and tiles. `DELETE` removes terminal jobs and their input, output, log, and scratch files. Queued or running jobs must be cancelled or completed first.
 
+Use `GET /api/jobs?page=2&pageSize=20&q=jakarta&status=SUCCEEDED&pipeline=elevation` to search and filter jobs. The optional `groupId` filter accepts an elevation group UUID. Page numbering starts at 1, and page size defaults to 20 with a maximum of 100. Filters combine with AND.
+
+With any supported parameter, the response contains `jobs`, `page`, `pageSize`, and `total`. A request without parameters returns the latest 100 jobs as an array.
+
 Poll a job with `GET /api/jobs/:id` until `status` is `SUCCEEDED`, `FAILED`, or `CANCELLED`.
 
 Vector jobs carry a per-attempt batch summary in `metadata.batch` (also rendered in the UI result line as `batch file|stream … · N features · M batches`, or `fallback …` when the GDAL fallback ran):

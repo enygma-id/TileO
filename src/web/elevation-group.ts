@@ -1,4 +1,4 @@
-// Elevation groups in the console: a "Create tiles → Elevation group" tab for
+// Elevation groups in the console: a "Create tiles → Elevation group" switch for
 // multi-file DEM/DSM/DTM upload, data preparation (assign or normalise CRS,
 // NoData, band, resample to a common grid), priority ordering, server-side plan
 // checks and publish; plus the "Elevation groups" panel listing published and
@@ -70,6 +70,10 @@ export interface ElevationGroupContext {
   previewCog?: (job: PreviewJob, url: string) => Promise<void>;
   /** Opens a regular TileO job (for example terrain tiles built from a group layer) in the host preview. */
   previewJob?: (jobId: string) => Promise<void>;
+  viewJobLog: (jobId: string) => Promise<void>;
+  benchmarkJob: (jobId: string) => Promise<void>;
+  deleteJob: (jobId: string, name: string) => Promise<void>;
+  copyJobValue: (value: string, label: string) => Promise<void>;
   /** Opens terrain tiles from a URL template (draft VRT previews) in the host's 3D preview. */
   previewTiles?: (job: PreviewJob | TerrainPreviewJob, tilesUrl: string) => Promise<void>;
 }
@@ -188,7 +192,13 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
   const picker = host.querySelector<HTMLInputElement>('#eg-files')!;
   const drop = host.querySelector<HTMLElement>('#eg-drop')!;
   const count = panel.querySelector<HTMLElement>('#eg-count')!;
-  const newButton = panel.querySelector<HTMLButtonElement>('#eg-new')!;
+  const pagination = panel.querySelector<HTMLElement>('#eg-pagination')!;
+  const pageLabel = panel.querySelector<HTMLElement>('#eg-page')!;
+  const previous = panel.querySelector<HTMLButtonElement>('#eg-prev')!;
+  const nextPage = panel.querySelector<HTMLButtonElement>('#eg-next')!;
+  const pageSize = 50;
+  let groupPage = 1;
+  let listRequest = 0;
   let draft: Draft | undefined;
   let groups: Group[] = [];
   const openSubset = new Set<string>();
@@ -204,9 +214,11 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
   const uploadTab = document.getElementById('source-upload-tab') as HTMLButtonElement | null;
   const remoteTab = document.getElementById('source-s3-tab') as HTMLButtonElement | null;
   function setGroupMode(active: boolean) {
+    const visibilityChanged = host!.hidden === active;
     form?.classList.toggle('eg-mode', active);
     host!.hidden = !active;
     if (toggle) toggle.checked = active;
+    if (draft && visibilityChanged) renderList();
   }
   function openCreate(focus = true) {
     if (remoteTab?.classList.contains('active')) uploadTab?.click();
@@ -326,6 +338,7 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
   async function ensureDraft(name: string) {
     if (draft) return draft;
     const group = await (await ctx.api('/api/elevation-groups', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.slice(0, 100), files: [] }) })).json() as Group;
+    groupPage = 1;
     draft = { groupId: group.groupId, name: group.name, revision: 1, revisionOf: null, declarations: declarationsFor(), prepOpen: new Set(), rows: [] };
     nameInput.value = '';
     renderComposer(); void refreshList();
@@ -416,7 +429,7 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
     const rows = group.files!.map(slot => rowFrom(slot, kindOf.get(slot.fileId) ?? guessKind(slot.filename)));
     rows.sort((a, b) => (order.get(a.fileId) ?? 1e9) - (order.get(b.fileId) ?? 1e9));
     draft = { groupId, name: group.name, revision: group.revision ?? 1, revisionOf: group.revisionOf?.name ?? null, declarations, prepOpen: new Set(), rows };
-    openCreate(false); mergeGroup(draft, group); renderComposer();
+    openCreate(false); mergeGroup(draft, group); renderComposer(); renderList();
   }
   function updateRowProgress(row: Row) {
     const bar = composer.querySelector<HTMLProgressElement>(`[data-progress="${row.fileId}"]`);
@@ -676,7 +689,7 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
     const head = el('div', 'eg-composer-head');
     head.append(el('strong', '', d.name), el('span', 'group-badge', d.revision > 1 ? `Draft · rev ${d.revision}` : 'Draft'));
     const close = button('Close', 'xmark', 'secondary eg-btn eg-icon-only'); close.title = 'Close the composer (the draft stays on the server and is listed under Elevation groups)';
-    close.onclick = () => { draft = undefined; renderComposer(); };
+    close.onclick = () => { draft = undefined; renderComposer(); renderList(); };
     head.append(close);
     composer.append(head);
     if (d.revisionOf) composer.append(el('p', 'hint', `Revision of “${d.revisionOf}”. Its sources, kinds and priority are copied; add files, change the order or prepare files, then publish. The original stays published until you delete it.`));
@@ -808,7 +821,7 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
       try {
         await ctx.api(`/api/elevation-groups/${d.groupId}/publish`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(manifest(d)) });
         ctx.notice(`Publishing ${d.name}: one COG per elevation kind. Follow it under Elevation groups.`);
-        draft = undefined; renderComposer(); await refreshList();
+        groupPage = 1; draft = undefined; renderComposer(); await refreshList();
         panel!.scrollIntoView({ behavior: 'smooth', block: 'start' });
       } catch (error) { ctx.notice(error instanceof Error ? error.message : String(error)); publish.disabled = false; void checkPlan(); }
     };
@@ -833,6 +846,7 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
     try {
       const response = await ctx.api(`/api/elevation-groups/${group.groupId}/revise`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(publishNow ? { publish: true } : {}) });
       const created = await response.json() as Group;
+      groupPage = 1;
       await refreshList();
       if (publishNow) ctx.notice(`Reprocessing “${group.name}” as “${created.name}”. The current version stays available until you delete it.`);
       else { await resumeDraft(created.groupId); ctx.notice(`“${created.name}” is a draft copy of “${group.name}”: add files, prepare them or change the order, then publish.`); }
@@ -939,7 +953,7 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
       try {
         const response = await ctx.api(`/api/elevation-groups/${group.groupId}/layers/${layer.kind}/tiles`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ output: format.value, minZoom: Number(minZoom.value), maxZoom: Number(maxZoom.value), terrainNoDataHeight: Number(noData.value || 0), exportPmtiles: pmtiles.checked }) });
         const result = await response.json() as { estimatedTiles: number };
-        ctx.notice(`Building ${result.estimatedTiles.toLocaleString()} ${format.value === 'terrarium' ? 'Terrarium' : 'Terrain-RGB'} tiles from ${group.name} · ${KIND_LABEL[layer.kind]}. It also appears under Processed jobs.`);
+        ctx.notice(`Building ${result.estimatedTiles.toLocaleString()} ${format.value === 'terrarium' ? 'Terrarium' : 'Terrain-RGB'} tiles from ${group.name} · ${KIND_LABEL[layer.kind]}.`);
         openTiles.delete(key); lastSignature = ''; await refreshList();
       } catch (error) { ctx.notice(error instanceof Error ? error.message : String(error)); create.disabled = false; }
     };
@@ -951,37 +965,85 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
     queueMicrotask(describe);
     return box;
   }
+  function moreMenu(items: HTMLElement[], label: string) {
+    const more = el('details', 'eg-more');
+    const summary = el('summary', 'secondary eg-btn');
+    summary.setAttribute('aria-label', label);
+    summary.append(icon('ellipsis-vertical'), document.createTextNode(' More'));
+    const menu = el('div', 'eg-more-menu');
+    for (const item of items) {
+      item.addEventListener('click', () => more.removeAttribute('open'));
+      menu.append(item);
+    }
+    more.append(summary, menu);
+    return more;
+  }
   function outputsList(group: Group) {
     const box = el('div', 'eg-outputs');
     for (const output of group.outputs ?? []) {
       const row = el('div', 'eg-output');
       const head = el('div', 'eg-layer');
       const sw = el('span', 'eg-swatch'); sw.style.background = KIND_COLOR[output.kind];
+      const label = `${KIND_LABEL[output.kind]} ${output.format === 'terrarium' ? 'Terrarium' : 'Terrain-RGB'}`;
+      const name = `${group.name} · ${label}`;
+      const path = `/api/jobs/${output.jobId}`;
       const statusName = output.status === 'SUCCEEDED' ? 'READY' : output.status;
-      head.append(sw, el('strong', '', `${KIND_LABEL[output.kind]} ${output.format === 'terrarium' ? 'Terrarium' : 'Terrain-RGB'}`), el('span', 'hint', `z${output.minZoom}–${output.maxZoom}${output.pmtiles ? ' · MBTiles + PMTiles' : ' · MBTiles'}`), el('span', `badge ${output.status}`, statusName));
+      head.append(sw, el('strong', '', label), el('span', 'hint', `z${output.minZoom}–${output.maxZoom}${output.pmtiles ? ' · MBTiles + PMTiles' : ' · MBTiles'}`), el('span', `badge ${output.status}`, statusName));
       row.append(head);
-      if (['QUEUED', 'RUNNING'].includes(output.status)) { const bar = el('progress'); bar.max = 100; bar.value = output.progress; bar.setAttribute('aria-label', `Building ${output.format} tiles`); row.append(el('p', 'hint', output.stage), bar); }
+      const active = ['QUEUED', 'RUNNING'].includes(output.status);
+      if (active) { const bar = el('progress'); bar.max = 100; bar.value = output.progress; bar.setAttribute('aria-label', `Building ${output.format} tiles`); row.append(el('p', 'hint', output.stage), bar); }
       if (output.error) row.append(el('p', 'error', `${output.code}: ${output.error}`));
+      const tools = el('div', 'eg-actions');
+      const menu: HTMLElement[] = [];
+      const action = (label: string, iconName: string, run: () => Promise<void>) => {
+        const control = button(label, iconName);
+        control.onclick = async () => {
+          control.disabled = true;
+          try { await run(); }
+          catch (error) { ctx.notice(error instanceof Error ? error.message : String(error)); }
+          finally { control.disabled = false; }
+        };
+        return control;
+      };
+      const link = (label: string, href: string) => { const a = el('a', 'secondary eg-btn button-link'); a.href = href; a.append(icon('download'), document.createTextNode(` ${label}`)); a.setAttribute('download', ''); return a; };
       if (output.status === 'SUCCEEDED') {
-        const tools = el('div', 'eg-actions');
         if (ctx.previewJob) { const show = button('Preview 3D', 'eye'); show.onclick = () => void ctx.previewJob!(output.jobId).catch(error => ctx.notice(String(error))); tools.append(show); }
-        const link = (label: string, href: string) => { const a = el('a', 'secondary eg-btn button-link'); a.href = href; a.append(icon('download'), document.createTextNode(` ${label}`)); a.setAttribute('download', ''); return a; };
         tools.append(link('MBTiles', output.links.mbtiles));
         if (output.links.pmtiles) tools.append(link('PMTiles', output.links.pmtiles));
         const copy = button('XYZ URL', 'copy'); copy.title = `${location.origin}${output.links.tiles}`;
         copy.onclick = async () => { const url = `${location.origin}${output.links.tiles}`; try { await navigator.clipboard.writeText(url); ctx.notice(`Copied ${url} (${output.format === 'terrarium' ? 'terrarium' : 'mapbox'} encoding).`); } catch { ctx.notice(url); } };
         tools.append(copy);
-        row.append(tools);
+        menu.push(link('Download ZIP', `${path}/download`), link('Download COG', `${path}/download?file=cog`), action('Benchmark', 'gauge-high', () => ctx.benchmarkJob(output.jobId)));
       }
+      if (active || ['FAILED', 'CANCELLED'].includes(output.status)) {
+        const command = active ? 'cancel' : 'retry';
+        tools.append(action(active ? 'Cancel' : 'Retry', active ? 'ban' : 'rotate-right', async () => {
+          await ctx.api(`${path}/${command}`, { method: 'POST' });
+          await refreshList();
+        }));
+      }
+      menu.push(action('View log', 'file-lines', () => ctx.viewJobLog(output.jobId)),
+        action('Copy name', 'copy', () => ctx.copyJobValue(name, 'Name')),
+        action('Copy ID', 'copy', () => ctx.copyJobValue(output.jobId, 'Job ID')));
+      if (!active) {
+        const remove = action('Delete tiles', 'trash', async () => { await ctx.deleteJob(output.jobId, name); await refreshList(); });
+        remove.classList.add('eg-danger');
+        menu.push(remove);
+      }
+      tools.append(moreMenu(menu, `More actions for ${label}`));
+      row.append(tools);
       box.append(row);
     }
     return box;
   }
   function renderList() {
-    count.textContent = String(groups.length);
+    const editing = host!.hidden ? undefined : draft?.groupId;
+    const visibleGroups = groups.filter(group => group.status !== 'DRAFT' || group.groupId !== editing);
+    count.textContent = String(visibleGroups.length);
     list.replaceChildren();
     if (!groups.length) { list.append(el('p', 'empty', 'No elevation groups yet. Use Create tiles → Elevation group to combine several GeoTIFF tiles.')); return; }
-    for (const group of groups) {
+    if (!visibleGroups.length) { list.append(el('p', 'empty', 'The current draft is open in Create tiles.')); return; }
+    for (const group of visibleGroups) {
       const card = el('article', 'job eg-group');
       const head = el('div', 'job-head');
       const name = el('strong', '', group.name); name.title = group.name;
@@ -1065,33 +1127,43 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
         };
         menu.push(remove);
       }
-      if (menu.length) {
-        const more = el('details', 'eg-more');
-        const summary = el('summary', 'secondary eg-btn'); summary.append(icon('ellipsis-vertical'), document.createTextNode(' More'));
-        const list = el('div', 'eg-more-menu');
-        for (const item of menu) { item.addEventListener('click', () => more.removeAttribute('open')); list.append(item); }
-        more.append(summary, list);
-        tools.append(more);
-      }
+      if (menu.length) tools.append(moreMenu(menu, 'More group actions'));
       card.append(tools);
       if (group.status === 'READY' && openSubset.has(group.groupId) && details.has(group.groupId)) card.append(subsetTool(details.get(group.groupId)!));
       list.append(card);
     }
   }
-  async function refreshList() {
+  async function refreshList(): Promise<void> {
     clearTimeout(pollTimer);
+    const request = ++listRequest;
     try {
-      const response = await ctx.api('/api/elevation-groups?pageSize=50');
-      const next = (await response.json() as { groups: Group[] }).groups;
+      const response = await ctx.api(`/api/elevation-groups?page=${groupPage}&pageSize=${pageSize}`);
+      const { groups: next, total } = await response.json() as { groups: Group[]; total: number };
+      if (request !== listRequest) return;
+      const pages = Math.max(1, Math.ceil(total / pageSize));
+      if (groupPage > pages) { groupPage = pages; return refreshList(); }
       // Fetch details once a group becomes ready so the layer summary can render.
       for (const group of next) if (group.status === 'READY' && details.get(group.groupId)?.status !== 'READY') await loadDetail(group.groupId).catch(() => undefined);
+      if (request !== listRequest) return;
       groups = next;
+      pagination.hidden = pages === 1;
+      pageLabel.textContent = `Page ${groupPage} of ${pages}`;
+      previous.disabled = groupPage === 1;
+      nextPage.disabled = groupPage === pages;
       const signature = JSON.stringify(next) + [...openSubset].join(',') + [...openTiles].join(',');
       if (signature !== lastSignature) { lastSignature = signature; renderList(); }
     } catch { /* the main console surfaces connectivity and sign-in errors */ }
+    if (request !== listRequest) return;
     const active = groups.some(group => ['QUEUED', 'PUBLISHING'].includes(group.status) || group.outputs?.some(output => ['QUEUED', 'RUNNING'].includes(output.status)));
     pollTimer = setTimeout(() => void refreshList(), active ? 2500 : 15000);
   }
+  function changeGroupPage(step: number) {
+    groupPage += step;
+    previous.disabled = nextPage.disabled = true;
+    void refreshList();
+  }
+  previous.onclick = () => changeGroupPage(-1);
+  nextPage.onclick = () => changeGroupPage(1);
 
   // ---- Entry points ----------------------------------------------------------
   const datalist = el('datalist'); datalist.id = 'eg-datums';
@@ -1116,7 +1188,6 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
     target.addEventListener('dragleave', () => target.classList.remove('eg-dragging'));
     target.addEventListener('drop', event => { event.preventDefault(); event.stopPropagation(); target.classList.remove('eg-dragging'); void droppedSources(event.dataTransfer?.items, event.dataTransfer?.files).then(begin, error => ctx.notice(String(error))); });
   }
-  newButton.onclick = () => openCreate();
   void refreshList();
   return { refresh: refreshList, open: openCreate };
 }

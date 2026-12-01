@@ -266,9 +266,12 @@
         </section>
         <section id="elevation-groups-panel" class="panel elevation-groups" aria-labelledby="eg-title">
           <div class="panel-title"><h2 id="eg-title">Elevation groups</h2><span id="eg-count" class="step">0</span></div>
-          <p class="hint">Your mosaics of several DEM / DSM / DTM tiles. To make one, switch on <strong>Elevation group</strong> under <strong>Create tiles → Upload file</strong>.</p>
-          <button id="eg-new" class="secondary eg-new" type="button">New elevation group</button>
           <div id="eg-list" aria-live="polite"></div>
+          <nav id="eg-pagination" class="jobs-pagination" aria-label="Elevation group pagination" hidden>
+            <button id="eg-prev" class="pagination-button" type="button">Previous</button>
+            <span id="eg-page" aria-live="polite"></span>
+            <button id="eg-next" class="pagination-button" type="button">Next</button>
+          </nav>
         </section>
         <section class="panel">
           <div class="panel-title"><h2>Processed jobs</h2><span id="job-count" class="step">0</span></div>
