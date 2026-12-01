@@ -22,9 +22,13 @@ export type UrlInputSource = {
 };
 export type InputSource = LocalInputSource | S3InputSource | UrlInputSource;
 export interface Options {
-  pipeline?: 'elevation' | 'scientific'; rasterPurpose?: 'imagery' | 'elevation' | 'scientific'; elevationOutput?: 'cog' | 'terrain-rgb' | 'terrarium'; elevationKind?: 'dem' | 'dsm' | 'dtm';
+  pipeline?: 'elevation' | 'scientific' | 'elevation-group';
+  /** Server-assigned for elevation-group publish jobs; never accepted from clients. */
+  elevationGroupId?: string; rasterPurpose?: 'imagery' | 'elevation' | 'scientific'; elevationOutput?: 'cog' | 'terrain-rgb' | 'terrarium'; elevationKind?: 'dem' | 'dsm' | 'dtm';
   elevationUnit?: 'unknown' | 'm' | 'ft'; heightReference?: 'unknown' | 'ellipsoid' | 'orthometric';
   terrainNoDataHeight?: number; exportPmtiles?: boolean;
+  /** Server-assigned: terrain tiles built directly from a published elevation-group COG (no COG rewrite). */
+  groupLayer?: { groupId: string; kind: 'dem' | 'dsm' | 'dtm'; name: string };
   minZoom: number; maxZoom: number; tileFormat: 'webp' | 'png' | 'jpeg'; quality: number;
   sourceCrs: string | null; layer: string | null; vectorPreset: 'preserve' | 'density';
   vectorEngine: 'auto' | 'tippecanoe' | 'gdal';
@@ -132,6 +136,7 @@ export function parseOptions(input: unknown, model3d = false): Options {
 }
 export interface Job {
   id: string; filename: string; input: string; sha256: string; size: number; options: Options;
+  projectName?: string;
   source?: InputSource;
   status: Status; stage: string; progress: number; cancel: number; attempt: number;
   created: string; updated: string; started: string | null; error: string | null; code: string | null;

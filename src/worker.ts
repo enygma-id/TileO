@@ -13,7 +13,12 @@ import { validate } from './validate.js';
 import { run } from './process.js';
 import { validatePublication } from './output-validation.js';
 import { exportPmtiles } from './pmtiles.js';
-import { buildElevation, buildScientific } from './elevation.js';
+import { buildElevation, buildScientific, buildTerrainFromCog } from './elevation.js';
+import { buildElevationGroup, ELEVATION_KINDS, type KindPlan } from './elevation-group.js';
+import { ElevationGroups } from './elevation-group-store.js';
+import { createReadStream } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { stat } from 'node:fs/promises';
 import { inspectTilesetArchive } from './tileset-archive.js';
 import { doctor } from './doctor.js';
 import { checkDisk, directoryBytes } from './resources.js';
@@ -22,6 +27,7 @@ import { assertS3SourceUnchanged, assertUrlSourceUnchanged, s3GdalInput, stageS3
 
 initializeData();
 const jobs = new Jobs(), owner = randomUUID();
+const elevationGroups = new ElevationGroups(jobs.db);
 // The worker resolves sealed BYOC credentials from the same database the API
 // wrote them to (cross-process safe; the memory vault is process-local).
 const sealedLoader: SealedCredentialLoader = id => jobs.getStorageCredential(id) ?? null;
@@ -39,8 +45,9 @@ async function execute(job: Job) {
   const elevation = job.options.pipeline === 'elevation';
   const scientific = job.options.pipeline === 'scientific';
   const archive3d = job.options.model3dArchive;
-  const directoryOutput = model3d || archive3d || elevation || scientific || !!job.options.exportPmtiles;
-  const outputName = model3d || archive3d ? `${job.id}-${job.attempt}-3dtiles` : elevation ? `${job.id}-${job.attempt}-elevation` : scientific ? `${job.id}-${job.attempt}-scientific` : job.options.exportPmtiles ? `${job.id}-${job.attempt}-tiles` : `${job.id}-${job.attempt}.mbtiles`;
+  const elevationGroup = job.options.pipeline === 'elevation-group';
+  const directoryOutput = model3d || archive3d || elevation || scientific || elevationGroup || !!job.options.exportPmtiles;
+  const outputName = elevationGroup ? `${job.id}-${job.attempt}-elevation-group` : model3d || archive3d ? `${job.id}-${job.attempt}-3dtiles` : elevation ? `${job.id}-${job.attempt}-elevation` : scientific ? `${job.id}-${job.attempt}-scientific` : job.options.exportPmtiles ? `${job.id}-${job.attempt}-tiles` : `${job.id}-${job.attempt}.mbtiles`;
   const final = join(config.data, 'output', outputName);
   const staged = join(scratch, directoryOutput ? 'result' : 'result.mbtiles');
   await mkdir(scratch, { recursive: true });
@@ -94,6 +101,32 @@ async function execute(job: Job) {
       if (extname(input).toLowerCase() === '.zip') input = `/vsizip/${input.replaceAll('\\', '/')}`;
     }
     const execution = { signal: abort.signal, log: join(config.data, 'logs', `${job.id}-${job.attempt}.log`), timeoutMs: config.timeout * 1000, deadlineMs: Date.now() + config.timeout * 1000, batchMode: config.vectorBatchMode, batchDelivery: config.vectorBatchDelivery, ...(sourceEnvironment ? { env: sourceEnvironment } : {}), ...(sourceRedactions ? { redactions: sourceRedactions } : {}) };
+    if (elevationGroup) {
+      // The manifest was frozen at publish time; retries reuse it and the same
+      // verified source bytes, so priority and coverage can never drift.
+      const group = elevationGroups.get(job.options.elevationGroupId ?? '');
+      if (!group || group.deleting || group.jobId !== job.id || !group.plan) throw new JobError('GROUP_NOT_FOUND', 'The elevation group for this job no longer exists.');
+      const plans = ELEVATION_KINDS.map(kind => group.plan![kind]).filter((plan): plan is KindPlan => !!plan);
+      const files = new Map(elevationGroups.files(group.id).map(file => [file.fileId, file]));
+      const sourcePath = (fileId: string) => join(config.data, 'elevation-groups', group.id, 'sources', `${fileId}.tif`);
+      const ids = plans.flatMap(plan => plan.fileIds);
+      for (const [index, fileId] of ids.entries()) {
+        const file = files.get(fileId);
+        jobs.update(job.id, `Verifying frozen source ${index + 1}/${ids.length}${file ? ` (${file.filename})` : ''}`, 1 + Math.floor(6 * index / ids.length));
+        if (!file || file.state !== 'READY' || !file.sha256) throw new JobError('SOURCE_CHANGED', 'A frozen group source is missing. Delete the group and upload it again.');
+        if ((await stat(sourcePath(fileId))).size !== file.size) throw new JobError('SOURCE_CHANGED', `${file.filename} changed on disk since publish.`);
+        const digest = createHash('sha256');
+        for await (const chunk of createReadStream(sourcePath(fileId), { signal: abort.signal })) digest.update(chunk);
+        if (digest.digest('hex') !== file.sha256) throw new JobError('SOURCE_CHANGED', `${file.filename} changed on disk since publish.`);
+      }
+      const result = await buildElevationGroup({ groupId: group.id, name: group.name, plans, sourcePath }, staged, scratch, execution, (stage, progress) => jobs.update(job.id, stage, progress));
+      await check(); abort.signal.throwIfAborted();
+      jobs.update(job.id, 'Publishing verified elevation group', 97);
+      await rename(staged, final);
+      published = jobs.finish(job.id, job.attempt, owner, outputName, { ...result, peakScratchBytes });
+      if (!published) throw new JobError('CANCELLED', 'Publication cancelled because the job or worker ownership changed.');
+      return;
+    }
     if (archive3d) {
       jobs.update(job.id, 'Validating and importing the 3D Tiles ZIP', 10);
       const result = await inspectTilesetArchive(join(config.data, 'input', job.input), abort.signal, staged);
@@ -106,7 +139,8 @@ async function execute(job: Job) {
       return;
     }
     if (elevation) {
-      const result = await buildElevation(input, staged, job.options, execution, (stage, progress) => jobs.update(job.id, stage, progress));
+      const build = job.options.groupLayer ? buildTerrainFromCog : buildElevation;
+      const result = await build(input, staged, job.options, execution, (stage, progress) => jobs.update(job.id, stage, progress));
       await check(); abort.signal.throwIfAborted();
       if (job.source?.kind === 's3' && job.source.readMode === 'remote') await assertS3SourceUnchanged(job.source, abort.signal, sealedLoader);
       if (job.source?.kind === 'url' && job.source.readMode === 'remote') await assertUrlSourceUnchanged(job.source, abort.signal);
@@ -249,7 +283,7 @@ try {
     if (match && jobs.get(match[1]!)?.status !== 'RUNNING') await rm(join(config.data, 'scratch', name), { recursive: true, force: true });
   }
   for (const name of await readdir(join(config.data, 'output'))) {
-    const match = name.match(/^([a-f0-9-]{36})-\d+(?:\.mbtiles|-3dtiles|-elevation|-scientific|-tiles)$/);
+    const match = name.match(/^([a-f0-9-]{36})-\d+(?:\.mbtiles|-3dtiles|-elevation-group|-elevation|-scientific|-tiles)$/);
     if (match) {
       const job = jobs.get(match[1]!);
       if (job?.status !== 'SUCCEEDED' || job.output !== name) await rm(join(config.data, 'output', name), { recursive: !name.endsWith('.mbtiles'), force: true });

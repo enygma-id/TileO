@@ -35,6 +35,11 @@ tags:
     description: Connect raster, vector, elevation, or 3D results to your map.
   - name: Downloads
     description: Download completed archives and read conversion logs.
+  - name: Elevation groups
+    description: |
+      Upload several GeoTIFFs of one area, assign each to DEM, DSM or DTM, and publish one verified lossless COG mosaic per kind.
+      Within a kind, sources share the horizontal CRS, pixel size and pixel-aligned origin; the last file in `fileIds` wins where valid pixels overlap,
+      and NoData or masked pixels reveal lower-priority sources. Clients then request numeric GeoTIFF subsets by WGS84 BBOX.
 paths:
   /healthz:
     get:
@@ -233,6 +238,7 @@ paths:
               required: [inspectionId]
               properties:
                 inspectionId: { type: string, format: uuid }
+                projectName: { type: string, maxLength: 100, description: Optional display name for the job }
                 options:
                   type: object
                   additionalProperties: true
@@ -250,20 +256,40 @@ paths:
   /api/jobs:
     get:
       tags: [Conversion jobs]
-      summary: List recent jobs
+      summary: List, search and filter jobs
+      description: Without supported query parameters, returns the latest 100 jobs as an array. With any supported parameter, returns a page object. Filters combine with AND and pages are ordered newest first, with job ID breaking timestamp ties.
+      parameters:
+        - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
+        - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { in: query, name: q, description: "Case-insensitive substring of job ID, project name, filename, status, stage, error code or error message", schema: { type: string, maxLength: 256 } }
+        - { in: query, name: status, schema: { type: string, enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED] } }
+        - { in: query, name: pipeline, schema: { type: string, enum: [elevation, scientific, elevation-group] } }
+        - { in: query, name: groupId, description: Elevation group UUID, schema: { type: string, format: uuid } }
       responses:
         '200':
           description: Jobs
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/Job' }
+                oneOf:
+                  - type: array
+                    items: { $ref: '#/components/schemas/Job' }
+                  - type: object
+                    required: [jobs, page, pageSize, total]
+                    properties:
+                      jobs:
+                        type: array
+                        items: { $ref: '#/components/schemas/Job' }
+                      page: { type: integer }
+                      pageSize: { type: integer }
+                      total: { type: integer, description: Number of matching jobs across all pages }
+        '400': { $ref: '#/components/responses/Error' }
     post:
       tags: [Conversion jobs]
       summary: Enqueue a conversion from an inspected upload or upload directly
       parameters:
         - { $ref: '#/components/parameters/Filename' }
+        - { in: query, name: projectName, schema: { type: string, maxLength: 100 }, description: Optional display name for the job }
         - in: query
           name: inspectionId
           required: false
@@ -503,7 +529,7 @@ paths:
     get:
       tags: [Map tiles and services]
       summary: Read one tile from a completed job
-      description: Tile bytes carry `Cache-Control: private, max-age=86400, immutable` and a weak `ETag`; send `If-None-Match` for a `304` response. Missing tiles return `204` with a short cache header.
+      description: 'Tile bytes carry `Cache-Control: private, max-age=86400, immutable` and a weak `ETag`; send `If-None-Match` for a `304` response. Missing tiles return `204` with a short cache header.'
       parameters:
         - { $ref: '#/components/parameters/JobId' }
         - { $ref: '#/components/parameters/Z' }
@@ -551,7 +577,7 @@ paths:
     get:
       tags: [Quick Open]
       summary: Read a tile from a Quick Open preview
-      description: Coordinates are validated like job tiles. Tile bytes carry `Cache-Control: private, max-age=86400, immutable` and an `ETag`; missing tiles return `204`.
+      description: 'Coordinates are validated like job tiles. Tile bytes carry `Cache-Control: private, max-age=86400, immutable` and an `ETag`; missing tiles return `204`.'
       parameters:
         - { in: path, name: id, required: true, schema: { type: string } }
         - { $ref: '#/components/parameters/Z' }
@@ -604,6 +630,389 @@ paths:
         - { in: path, name: id, required: true, schema: { type: string } }
       responses:
         '200': { description: Preview released }
+  /api/elevation-groups:
+    post:
+      tags: [Elevation groups]
+      summary: Create a draft group with one upload slot per GeoTIFF
+      description: Drafts expire after TILEO_ELEVATION_DRAFT_HOURS (default 24 h) without activity. A group holds at most TILEO_ELEVATION_GROUP_MAX_FILES files.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, files]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100, example: Alun-alun Kidul }
+                files: { type: array, minItems: 1, items: { type: string, pattern: '\.(tif|tiff)$' }, example: [dtm-west.tif, dtm-east.tif, dsm.tif] }
+      responses:
+        '201': { description: Draft created; each file has a fileId and uploadUrl, content: { application/json: { schema: { $ref: '#/components/schemas/ElevationGroup' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+    get:
+      tags: [Elevation groups]
+      summary: List groups with their kinds and status
+      parameters:
+        - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
+        - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: One page of groups, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  groups: { type: array, items: { $ref: '#/components/schemas/ElevationGroupSummary' } }
+                  page: { type: integer }
+                  pageSize: { type: integer }
+                  total: { type: integer }
+  /api/elevation-groups/{groupId}:
+    get:
+      tags: [Elevation groups]
+      summary: Group detail with files, inspection metadata, frozen manifest, layer coverage and links
+      parameters: [{ $ref: '#/components/parameters/GroupId' }]
+      responses:
+        '200': { description: Group detail, content: { application/json: { schema: { $ref: '#/components/schemas/ElevationGroup' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Elevation groups]
+      summary: Delete a draft or a stopped group with its sources, publish job, logs and outputs
+      parameters: [{ $ref: '#/components/parameters/GroupId' }]
+      responses:
+        '200': { description: Group deleted }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { description: 'An upload is active (UPLOAD_ACTIVE) or the publish job is queued or running (GROUP_BUSY). Cancel the job first.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/elevation-groups/{groupId}/files:
+    post:
+      tags: [Elevation groups]
+      summary: Add upload slots to a draft
+      parameters: [{ $ref: '#/components/parameters/GroupId' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [files], properties: { files: { type: array, items: { type: string } } } } } } }
+      responses:
+        '201': { description: Updated group, content: { application/json: { schema: { $ref: '#/components/schemas/ElevationGroup' } } } }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/files/{fileId}:
+    post:
+      tags: [Elevation groups]
+      summary: Stream one GeoTIFF into its slot
+      description: |
+        Send the raw bytes as `application/octet-stream`. The file is staged privately, checked by TIFF signature and GDAL driver,
+        inspected (single numeric band, north-up affine grid, embedded CRS, self-contained, scale/offset, NoData/mask, vertical CRS),
+        and only then moved into the group. Re-sending to the same slot retries a failed or interrupted upload. At most two uploads run at once.
+      parameters: [{ $ref: '#/components/parameters/GroupId' }, { $ref: '#/components/parameters/FileId' }]
+      requestBody: { required: true, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+      responses:
+        '200': { description: File accepted with inspection metadata, content: { application/json: { schema: { type: object, properties: { file: { $ref: '#/components/schemas/ElevationGroupFile' } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { description: The group is published (GROUP_FROZEN) or this slot is already uploading (UPLOAD_ACTIVE). }
+        '413': { description: Per-file (UPLOAD_LIMIT) or per-group (GROUP_TOO_LARGE) size limit exceeded. }
+        '422':
+          description: The file was rejected by inspection; the error names the file.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: object, properties: { code: { type: string, example: NOT_NORTH_UP }, message: { type: string }, fileId: { type: string }, filename: { type: string } } }
+        '429': { description: Two uploads are already running (UPLOAD_BUSY). Retry shortly. }
+    delete:
+      tags: [Elevation groups]
+      summary: Remove a slot and its file from a draft
+      parameters: [{ $ref: '#/components/parameters/GroupId' }, { $ref: '#/components/parameters/FileId' }]
+      responses:
+        '200': { description: Updated group }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/files/{fileId}/sidecars/{name}:
+    put:
+      tags: [Elevation groups]
+      summary: Send a sidecar for an upload slot
+      description: |
+        Stores a `.tfw`/`.tifw`/`.tiffw`/`.wld`, `.prj`, `.aux.xml`, `.msk` or `.ovr` file that shares the slot's base name, before the raster is uploaded.
+        When the raster arrives, the server builds one self-contained GeoTIFF: GDAL reads the world file, PAM and mask, and the `.prj` is applied explicitly.
+        The band checksum must be unchanged. Overviews are ignored because TileO builds its own. The step is recorded in the file's `prepared` history and `origin.sidecars`.
+      parameters: [{ $ref: '#/components/parameters/GroupId' }, { $ref: '#/components/parameters/FileId' }, { in: path, name: name, required: true, schema: { type: string, example: 'DEMNAS_1109-23_v1.0.tfw' } }]
+      requestBody: { required: true, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+      responses:
+        '200': { description: Sidecars waiting for this slot, content: { application/json: { schema: { type: object, properties: { fileId: { type: string }, sidecars: { type: array, items: { type: string } } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/archive:
+    post:
+      tags: [Elevation groups]
+      summary: Import a ZIP of GeoTIFFs (with sidecars) into a draft
+      description: |
+        The ZIP is checked before anything is extracted: no absolute or `..` paths, symlinks, duplicate names or implausible compression ratios, and the entry,
+        per-file and total size limits apply. `__MACOSX/`, `.DS_Store`, `Thumbs.db` and `._*` are ignored. Each `.tif`/`.tiff` becomes a slot and is joined with the
+        sidecars of the same folder and base name. Other files are listed in `import.skipped`. Extraction (CRC-checked) and inspection run in the background;
+        `importing` in the group reports progress, and publish waits until it finishes.
+      parameters: [{ $ref: '#/components/parameters/GroupId' }, { in: query, name: filename, schema: { type: string } }]
+      requestBody: { required: true, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+      responses:
+        '202': { description: Import started, content: { application/json: { schema: { $ref: '#/components/schemas/ElevationGroup' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/import/s3:
+    post:
+      tags: [Elevation groups]
+      summary: List or import every GeoTIFF under an S3 / MinIO prefix
+      description: |
+        Uses an administrator connection (`connectionId`) or bucket keys / an IAM role registered by this session (`credentialId`). The bucket and prefix
+        allow-lists of the connection apply. ListObjectsV2 is paginated. With `dryRun: true` the response only lists GeoTIFFs, sidecars, sizes and skipped objects.
+        Otherwise each GeoTIFF becomes a slot and is downloaded with `If-Match` on its ETag, together with its sidecars, then inspected in the background.
+        `origin` records bucket, key, ETag and size.
+      parameters: [{ $ref: '#/components/parameters/GroupId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bucket]
+              properties:
+                connectionId: { type: string }
+                credentialId: { type: string }
+                bucket: { type: string }
+                prefix: { type: string, example: 'demnas/jawa/' }
+                dryRun: { type: boolean, default: false }
+      responses:
+        '200': { description: Dry-run listing, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
+        '202': { description: Import started, content: { application/json: { schema: { $ref: '#/components/schemas/ElevationGroup' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/files/{fileId}/prepare:
+    post:
+      tags: [Elevation groups]
+      summary: Prepare a stored source (CRS, NoData, band, resample)
+      description: |
+        Console data preparation for a draft. Metadata steps (`assignCrs`, `normalize.mode=strip-vertical`, `noData`, `band`) keep pixel values; the server compares
+        the band checksum before and after and discards the result if it differs. `resample` warps onto the CRS, pixel size, alignment and data type of another READY
+        file of the group; `normalize.mode=reproject` warps to a horizontal EPSG code. Both resample pixels (`pixelsUnchanged: false`) and never apply a vertical shift.
+        The first step keeps the uploaded bytes so `reset` can restore them. A HELD file (for example `MISSING_CRS`) becomes READY once inspection accepts it.
+      parameters: [{ $ref: '#/components/parameters/GroupId' }, { $ref: '#/components/parameters/FileId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                assignCrs: { type: string, example: 'EPSG:9470+3855', description: 'EPSG code, optionally compound. Replaces or assigns the CRS label.' }
+                noData: { oneOf: [{ type: number }, { type: string, enum: [nan, none] }] }
+                band: { type: integer, minimum: 1 }
+                resample:
+                  type: object
+                  required: [referenceFileId, method]
+                  properties:
+                    referenceFileId: { type: string, format: uuid }
+                    method: { $ref: '#/components/schemas/ResamplingMethod' }
+                normalize:
+                  oneOf:
+                    - { type: object, required: [mode], properties: { mode: { type: string, enum: [strip-vertical] } } }
+                    - { type: object, required: [mode, targetCrs, method], properties: { mode: { type: string, enum: [reproject] }, targetCrs: { type: string, example: 'EPSG:3857' }, method: { $ref: '#/components/schemas/ResamplingMethod' } } }
+      responses:
+        '200':
+          description: The prepared file and a record of what changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  file: { $ref: '#/components/schemas/ElevationGroupFile' }
+                  record: { type: object, properties: { at: { type: string, format: date-time }, operations: { type: array, items: { type: string } }, pixelsUnchanged: { type: boolean }, checksum: { type: object, properties: { before: { type: integer }, after: { type: integer } } }, reference: { type: string } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/files/{fileId}/reset:
+    post:
+      tags: [Elevation groups]
+      summary: Restore the original upload of a prepared file
+      description: Puts the bytes kept before the first preparation step back, re-inspects them and clears the preparation history. 409 `NO_ORIGINAL` when the file was never prepared.
+      parameters: [{ $ref: '#/components/parameters/GroupId' }, { $ref: '#/components/parameters/FileId' }]
+      responses:
+        '200': { description: The restored file, content: { application/json: { schema: { type: object, properties: { file: { $ref: '#/components/schemas/ElevationGroupFile' } } } } } }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/revise:
+    post:
+      tags: [Elevation groups]
+      summary: Revise or reprocess a published group
+      description: |
+        Creates a new draft group (`revision` + 1, `revisionOf`) from the stored sources of a published group (hard links when possible), including originals kept
+        for `reset`. Its `seed` manifest restores kinds, priority and vertical declarations with the new file IDs. Add or remove files, prepare them and publish as usual.
+        With `publish: true` the revision is published at once with the same manifest (reprocess). The original group keeps serving its COGs until it is deleted.
+      parameters: [{ $ref: '#/components/parameters/GroupId' }]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { name: { type: string, maxLength: 100 }, publish: { type: boolean, default: false } } }
+      responses:
+        '201': { description: The new revision (DRAFT, or QUEUED with publish=true), content: { application/json: { schema: { $ref: '#/components/schemas/ElevationGroup' } } } }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/plan:
+    post:
+      tags: [Elevation groups]
+      summary: Validate a manifest without publishing
+      description: Returns per-kind mosaic dimensions, coverage, overlaps, the NoData policy, resolved vertical semantics and every issue with the files it concerns.
+      parameters: [{ $ref: '#/components/parameters/GroupId' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ElevationManifest' } } } }
+      responses:
+        '200':
+          description: Plan result (ok=false lists issues)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  issues: { type: array, items: { $ref: '#/components/schemas/ElevationPlanIssue' } }
+                  layers: { type: object, additionalProperties: true }
+                  totalBytes: { type: integer }
+                  estimatedScratchBytes: { type: integer }
+                  manifestHash: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/preview:
+    post:
+      tags: [Elevation groups]
+      summary: Build a draft preview (per-block COGs + priority-ordered VRT)
+      description: |
+        Converts every block of the manifest into its own COG with overviews (`resampling`, default `average`). Block COGs are content-addressed by SHA-256,
+        so unchanged blocks, other priority orders and revisions reuse them. A VRT per kind is built with `gdalbuildvrt -input_file_list` in priority order
+        (the last block wins). Kinds with CRS, grid, data-type, scale/offset or unit conflicts are refused (`422 PREVIEW_NOT_POSSIBLE`); missing vertical
+        declarations are not needed for a preview. GDAL < 3.12 is refused for masked blocks (`409 VRT_MASKS_UNSUPPORTED`). The build runs in the background;
+        the group reports `preview` with progress, then per kind `version`, `bounds`, `minzoom`, `maxzoom` and a `tiles` URL template. The preview is unverified;
+        publishing still builds the verified mosaic.
+      parameters: [{ $ref: '#/components/parameters/GroupId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/ElevationManifest' }
+                - type: object
+                  properties: { resampling: { $ref: '#/components/schemas/ResamplingMethod' } }
+      responses:
+        '202': { description: Preview build started, content: { application/json: { schema: { $ref: '#/components/schemas/ElevationGroup' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/preview/{kind}/{version}/{z}/{x}/{y}:
+    get:
+      tags: [Elevation groups]
+      summary: Terrain-RGB tile of a draft preview
+      description: 256 px Terrain-RGB PNG cut from the preview VRT (EPSG:3857, bilinear; scale/offset and feet applied; missing pixels at 0 m), cached per preview version. `204` outside the coverage or zoom range, `404` for a superseded version.
+      parameters:
+        - { $ref: '#/components/parameters/GroupId' }
+        - { in: path, name: kind, required: true, schema: { type: string, enum: [dem, dsm, dtm] } }
+        - { in: path, name: version, required: true, schema: { type: string } }
+        - { in: path, name: z, required: true, schema: { type: integer } }
+        - { in: path, name: x, required: true, schema: { type: integer } }
+        - { in: path, name: y, required: true, schema: { type: integer } }
+      responses:
+        '200': { description: Terrain-RGB PNG, content: { image/png: { schema: { type: string, format: binary } } } }
+        '204': { description: No data in this tile }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/publish:
+    post:
+      tags: [Elevation groups]
+      summary: Freeze the manifest and enqueue one publish job
+      description: |
+        Every slot must be READY and assigned to exactly one kind, with no upload running. The manifest, file hashes and priority order are frozen in the same
+        database transaction that enqueues the job. Repeating the request with the same manifest returns the same job (`created: false`).
+        Progress, cancel and retry use `/api/jobs/{jobId}`; retries reuse the frozen manifest and re-verify source hashes.
+      parameters: [{ $ref: '#/components/parameters/GroupId' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ElevationManifest' } } } }
+      responses:
+        '202': { description: Publish job created or already present, content: { application/json: { schema: { $ref: '#/components/schemas/ElevationGroup' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { description: Uploads are active, files changed, or the group was already published with a different manifest. }
+        '422':
+          description: Validation failed (for example GRID_MISALIGNED, CRS_MISMATCH, UNIT_CONFLICT, VERTICAL_DATUM_CONFLICT)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: object, properties: { code: { type: string, example: GROUP_VALIDATION_FAILED }, message: { type: string }, issues: { type: array, items: { $ref: '#/components/schemas/ElevationPlanIssue' } } } }
+        '429': { description: The job queue is full. }
+  /api/elevation-groups/{groupId}/layers/{kind}/subset:
+    get:
+      tags: [Elevation groups]
+      summary: Numeric GeoTIFF subset of one elevation kind by WGS84 BBOX
+      description: |
+        Samples the published COG at full resolution (no overviews) with nearest-neighbour onto an explicit EPSG:4326 grid whose outer pixel edges equal the BBOX.
+        Only horizontal coordinates are transformed (`-novshift`). The single band keeps the source data type, scale/offset and unit; NoData is kept when all sources
+        shared one value. An internal per-dataset mask marks valid pixels; pixels outside coverage are invalid. Metadata keys: TILEO_ELEVATION_KIND,
+        TILEO_DECLARED_UNIT, TILEO_HEIGHT_REFERENCE, TILEO_VERTICAL_DATUM, TILEO_BBOX, TILEO_RESAMPLING.
+        Limits (configurable): 4,096 pixels per side, 4,194,304 pixels in total, two concurrent subsets, 60 s per subset.
+      parameters:
+        - { $ref: '#/components/parameters/GroupId' }
+        - { in: path, name: kind, required: true, schema: { type: string, enum: [dem, dsm, dtm] } }
+        - { in: query, name: bbox, required: true, description: 'west,south,east,north in WGS84 degrees. Must not cross the antimeridian.', schema: { type: string, example: '106.80,-6.25,106.90,-6.15' } }
+        - { in: query, name: width, required: true, schema: { type: integer, minimum: 1, maximum: 4096 } }
+        - { in: query, name: height, required: true, schema: { type: integer, minimum: 1, maximum: 4096 } }
+      responses:
+        '200': { description: GeoTIFF with at least one valid pixel, headers: { Content-Disposition: { schema: { type: string } }, X-TileO-Bbox: { schema: { type: string } }, X-TileO-Grid: { schema: { type: string } } }, content: { image/tiff: { schema: { type: string, format: binary } } } }
+        '204': { description: The BBOX does not intersect the layer, or every pixel of the requested grid is NoData. Empty body. }
+        '400': { description: 'Invalid bbox, width or height (INVALID_BBOX, BBOX_CROSSES_ANTIMERIDIAN, INVALID_SIZE).', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required. }
+        '404': { description: 'Unknown group, or the kind is not part of the group (LAYER_NOT_FOUND).' }
+        '409': { description: 'The group is not ready yet (GROUP_NOT_READY).' }
+        '413': { description: 'The requested grid exceeds the size limits (SUBSET_TOO_LARGE).' }
+        '429': { description: 'Subset capacity is full (SUBSET_BUSY). Retry shortly.' }
+        '504': { description: 'The subset exceeded its time limit (SUBSET_TIMEOUT).' }
+  /api/elevation-groups/{groupId}/layers/{kind}/tiles:
+    post:
+      tags: [Elevation groups]
+      summary: Build Terrain-RGB or Terrarium tiles from a published layer
+      description: |
+        Enqueues a regular elevation job (`pipeline=elevation`, listed under jobs) that reads the verified group COG directly, without rewriting it, and writes
+        `terrain.mbtiles` (lossless 256 px PNG, EPSG:3857), optionally `terrain.pmtiles`. Unit and height reference come from the layer. Serve the result with
+        `/api/jobs/{id}/tiles/{z}/{x}/{y}` (XYZ) or `/api/jobs/{id}/tilejson`; download with `/api/jobs/{id}/download?file=terrain|pmtiles`. The group lists these jobs as `outputs`.
+        `maxZoom` may not exceed the layer's native zoom (`layers.{kind}.terrainZoom.max`), and the tile count must stay within `TILEO_MAX_TILES`.
+      parameters: [{ $ref: '#/components/parameters/GroupId' }, { in: path, name: kind, required: true, schema: { type: string, enum: [dem, dsm, dtm] } }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                output: { type: string, enum: [terrain-rgb, terrarium], default: terrain-rgb }
+                minZoom: { type: integer, minimum: 0, maximum: 22 }
+                maxZoom: { type: integer, minimum: 0, maximum: 22 }
+                terrainNoDataHeight: { type: number, default: 0, description: 'Display height (m) written into tiles where the mosaic has no data.' }
+                exportPmtiles: { type: boolean, default: false }
+      responses:
+        '202':
+          description: Terrain job queued
+          content: { application/json: { schema: { type: object, properties: { output: { type: object, additionalProperties: true }, job: { $ref: '#/components/schemas/Job' }, estimatedTiles: { type: integer } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/layers/{kind}/cog:
+    get:
+      tags: [Elevation groups]
+      summary: Read a published mosaic COG with HTTP byte-range support
+      parameters:
+        - { $ref: '#/components/parameters/GroupId' }
+        - { in: path, name: kind, required: true, schema: { type: string, enum: [dem, dsm, dtm] } }
+        - { in: header, name: Range, required: false, schema: { type: string } }
+      responses:
+        '200': { description: Complete COG, content: { image/tiff: { schema: { type: string, format: binary } } } }
+        '206': { description: Partial COG bytes }
+        '409': { description: The group is not ready yet. }
+        '416': { description: Invalid or unsatisfiable byte range }
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer }
@@ -611,6 +1020,8 @@ components:
   parameters:
     Filename: { in: query, name: filename, required: true, schema: { type: string } }
     JobId: { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+    GroupId: { in: path, name: groupId, required: true, schema: { type: string, format: uuid } }
+    FileId: { in: path, name: fileId, required: true, schema: { type: string, format: uuid } }
     Z: { in: path, name: z, required: true, schema: { type: integer, minimum: 0, maximum: 22 } }
     X: { in: path, name: x, required: true, schema: { type: integer, minimum: 0 } }
     Y: { in: path, name: y, required: true, schema: { type: integer, minimum: 0 } }
@@ -674,6 +1085,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         filename: { type: string }
+        projectName: { type: string, maxLength: 100 }
         status: { type: string, enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED] }
         stage: { type: string }
         progress: { type: integer }
@@ -719,6 +1131,71 @@ components:
                 tileMs: { type: integer, description: 'Consumer duration; includes waiting for the producer during streaming.' }
                 peakMemoryBytes: { type: integer, nullable: true, description: 'Best-effort shared-tree sample, not a hard quota or guaranteed peak.' }
                 peakScratchBytes: { type: integer, nullable: true, description: 'Peak visible directory bytes; excludes open-but-unlinked temporary files.' }
+    ElevationManifest:
+      type: object
+      required: [layers]
+      properties:
+        layers:
+          type: object
+          description: Map of dem/dsm/dtm to their files. Every uploaded file must be assigned to exactly one kind.
+          additionalProperties:
+            type: object
+            required: [fileIds]
+            properties:
+              fileIds: { type: array, minItems: 1, items: { type: string, format: uuid }, description: Priority order; the last file wins where valid pixels overlap. }
+              unit: { type: string, enum: [m, ft], description: Declared when file metadata does not record it. Must not contradict metadata. }
+              heightReference: { type: string, enum: [ellipsoid, orthometric] }
+              verticalDatum: { type: string, maxLength: 120, example: EGM2008 geoid, description: Required for orthometric heights unless the files carry a vertical CRS. }
+    ElevationPlanIssue:
+      type: object
+      properties:
+        code: { type: string, example: GRID_MISALIGNED }
+        message: { type: string }
+        kind: { type: string, enum: [dem, dsm, dtm] }
+        fileIds: { type: array, items: { type: string } }
+    ElevationGroupFile:
+      type: object
+      properties:
+        fileId: { type: string, format: uuid }
+        filename: { type: string }
+        state: { type: string, enum: [PENDING, UPLOADING, READY, REJECTED, HELD, PREPARING], description: 'HELD: stored but needs preparation (for example MISSING_CRS); PREPARING: a preparation step is running.' }
+        size: { type: integer, nullable: true }
+        sha256: { type: string, nullable: true }
+        code: { type: string, nullable: true }
+        error: { type: string, nullable: true }
+        uploadUrl: { type: string }
+        prepareUrl: { type: string }
+        resetUrl: { type: string }
+        hasOriginal: { type: boolean, description: 'The uploaded bytes are kept because the file was prepared; reset restores them.' }
+        diagnosis: { type: object, nullable: true, additionalProperties: true, description: 'Read-only summary for held files: driver, size, bands, origin, pixel size, CRS, whether coordinates look like degrees or meters, NoData, and a suspected wrong CRS label.' }
+        prepared: { type: array, items: { type: object, additionalProperties: true }, description: 'Preparation history: operations, pixelsUnchanged and checksums.' }
+        inspection: { type: object, nullable: true, additionalProperties: true, description: 'Driver, COG layout, size, pixel size, WGS84 bounds, horizontal/vertical CRS, data type, NoData, scale/offset, mask kind and vertical metadata.' }
+    ResamplingMethod: { type: string, enum: [bilinear, cubic, cubicspline, lanczos, average, mode, near], description: 'bilinear is recommended for elevation; near causes stair steps on terrain; mode is for categorical rasters.' }
+    ElevationGroupSummary:
+      type: object
+      properties:
+        groupId: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string, enum: [DRAFT, QUEUED, PUBLISHING, READY, FAILED, CANCELLED] }
+        kinds: { type: array, items: { type: string, enum: [dem, dsm, dtm] } }
+        jobId: { type: string, nullable: true }
+        fileCount: { type: integer }
+        readyFiles: { type: integer }
+        bounds: { type: array, nullable: true, items: { type: number } }
+    ElevationGroup:
+      allOf:
+        - { $ref: '#/components/schemas/ElevationGroupSummary' }
+        - type: object
+          properties:
+            created: { type: string, format: date-time }
+            expiresAt: { type: string, format: date-time, nullable: true }
+            job: { type: object, nullable: true, additionalProperties: true }
+            files: { type: array, items: { $ref: '#/components/schemas/ElevationGroupFile' } }
+            manifest: { allOf: [{ $ref: '#/components/schemas/ElevationManifest' }], nullable: true }
+            layers:
+              type: object
+              description: Per-kind coverage (WGS84 bounds and native extent), CRS, resolution, mosaic size, data type, NoData, scale/offset, unit, height reference, vertical datum, value range once ready, and links to subset and COG.
+              additionalProperties: true
     Status:
       type: object
       properties:

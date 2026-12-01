@@ -14,6 +14,14 @@ npm run test:browser
 
 `npm test` builds the application before running the Node test suite. Browser tests require a suitable browser environment. Some integration tests depend on GDAL, Tippecanoe, environment flags, representative files or accessible storage providers and may be skipped without those prerequisites. Consult [Tools & Prerequisites](TOOLS.md) and [Installation](INSTALLATION.md).
 
+Elevation-group integration tests (`src/tests/elevation-group-integration.test.ts`) run with `TILEO_INTEGRATION=1` and a real worker; they start an in-process mock S3 server for prefix imports. The browser test `src/browser/elevation-group.spec.ts` covers the S3 / MinIO import only when the server under test has a `mock-s3` connection pointing at the port the test listens on (default 9555, `TILEO_MOCK_S3_PORT`); otherwise that part is skipped:
+
+```sh
+TILEO_S3_CONNECTIONS='[{"id":"mock-s3","name":"Mock MinIO","endpoint":"http://127.0.0.1:9555","auth":"public","public":true,"forcePathStyle":true,"allowInsecure":true,"region":"us-east-1","allowedBuckets":["dem"]}]' \
+  TILEO_PORT=8091 node dist/start.js &
+npm run test:browser -- src/browser/elevation-group.spec.ts
+```
+
 ## Coverage categories
 
 | Category | Verification objective |

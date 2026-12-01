@@ -25,6 +25,8 @@ import { run } from './process.js';
 import { isLocalHost, isLocalOrigin } from './network.js';
 import { inspectS3Object, inspectUrlObject, publicRemoteUrl, publicStorageConnections, resolveS3Access, s3Fetch, s3GdalInput, urlFetch, urlGdalInput, type SealedCredentialLoader } from './storage.js';
 import { issueByocCredentials, sealByocEntry, validateByocTarget } from './storage-auth.js';
+import { registerElevationGroupRoutes } from './elevation-group-api.js';
+import { httpError } from './elevation-group.js';
 
 function publicJob(job: Job) {
   const { input, ...result } = job;
@@ -40,6 +42,13 @@ function publicJob(job: Job) {
 function publicJobWithEta(jobs: Jobs, job: Job) {
   const estimate = job.status === 'RUNNING' ? jobs.estimate(job.id) : undefined;
   return { ...publicJob(job), elapsedMs: estimate?.elapsedMs ?? null, remainingMs: estimate?.remainingMs ?? null };
+}
+function parseProjectName(value: unknown) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new JobError('INVALID_INPUT', 'Project name must be text.');
+  const name = value.trim();
+  if (name.length > 100 || /[\x00-\x1f\x7f]/.test(name)) throw new JobError('INVALID_INPUT', 'Project name must be a single line of at most 100 characters.');
+  return name || undefined;
 }
 function tokenHash(value: string) { return createHash('sha256').update(value).digest('hex'); }
 function equalToken(supplied: string, expected: string): boolean {
@@ -269,7 +278,33 @@ export async function createApp(jobs = new Jobs()) {
     reply.header('Cache-Control', 'no-store').header('Set-Cookie', `tileo_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secureCookie(req) ? '; Secure' : ''}`);
     return { ok: true };
   });
-  app.get('/api/jobs', async () => jobs.list().map(job => publicJobWithEta(jobs, job)));
+  app.get<{ Querystring: Record<string, unknown> }>('/api/jobs', {
+    schema: {
+      querystring: {
+        type: 'object',
+        properties: {
+          page: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+          pageSize: { type: 'integer', minimum: 1, maximum: 100 },
+          q: { type: 'string', maxLength: 256 },
+          status: { type: 'string', enum: ['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELLED'] },
+          pipeline: { type: 'string', enum: ['elevation', 'scientific', 'elevation-group'] },
+          groupId: { type: 'string', format: 'uuid' },
+        },
+      },
+    },
+  }, async req => {
+    const { page, pageSize, q, status, pipeline, groupId } = req.query as {
+      page?: number; pageSize?: number; q?: string; status?: string; pipeline?: string; groupId?: string;
+    };
+    if ([page, pageSize, q, status, pipeline, groupId].every(value => value === undefined)) {
+      return jobs.list().map(job => publicJobWithEta(jobs, job));
+    }
+    const currentPage = page ?? 1, limit = pageSize ?? 20;
+    const offset = (currentPage - 1) * limit;
+    if (!Number.isSafeInteger(offset)) throw new JobError('INVALID_INPUT', 'The requested page offset is too large.');
+    const result = jobs.listPage({ limit, offset, q: q?.trim(), status, pipeline, groupId: groupId?.toLowerCase() });
+    return { jobs: result.jobs.map(job => publicJobWithEta(jobs, job)), page: currentPage, pageSize: limit, total: result.total };
+  });
   app.get<{ Params: { id: string } }>('/api/jobs/:id', async req => publicJobWithEta(jobs, jobById(req.params.id)));
   app.get('/api/storage/connections', async () => publicStorageConnections());
   app.get('/api/storage/iam-info', async () => {
@@ -457,7 +492,8 @@ export async function createApp(jobs = new Jobs()) {
   });
   app.post('/api/jobs/from-source', async (req, reply) => {
     if (config.production) throw new JobError('PRODUCTION_READ_ONLY', 'Creating tile jobs is disabled on the hosted production instance.');
-    const body = req.body as { inspectionId?: unknown; options?: unknown; preflightOnly?: unknown } | null;
+    const body = req.body as { inspectionId?: unknown; options?: unknown; preflightOnly?: unknown; projectName?: unknown } | null;
+    const projectName = parseProjectName(body?.projectName);
     const inspectionId = String(body?.inspectionId ?? ''), pending = pendingStorageInspections.get(inspectionId);
     if (!pending || pending.expires <= Date.now()) throw new JobError('INSPECTION_EXPIRED', 'Storage inspection expired. Inspect the object again.');
     // Credential-bound inspections can only be spent by the session that
@@ -486,7 +522,7 @@ export async function createApp(jobs = new Jobs()) {
     if (pending.info.elevationCandidate && !options.rasterPurpose) throw new JobError('RASTER_PURPOSE_REQUIRED', 'Choose imagery, elevation, or scientific raster.');
     if (options.pipeline !== 'elevation' && options.pipeline !== 'scientific' && pending.info.elevationCandidate && pending.info.dataType !== 'Byte') throw new JobError('NUMERIC_RASTER_PURPOSE_REQUIRED', 'Choose Scientific raster to preserve numeric values, or Elevation only when values represent heights.');
     const id = randomUUID();
-    const job = jobs.enqueue({ id, filename: pending.filename, input: '', options, size: pending.source.size, sha256: '', source: pending.source });
+    const job = jobs.enqueue({ id, filename: pending.filename, projectName, input: '', options, size: pending.source.size, sha256: '', source: pending.source });
     pendingStorageInspections.delete(inspectionId);
     reply.code(202); return publicJobWithEta(jobs, job);
   });
@@ -542,8 +578,9 @@ export async function createApp(jobs = new Jobs()) {
     }
     return { deleted: !!inspection };
   });
-  app.post<{ Querystring: { filename: string; options?: string; inspectionId?: string } }>('/api/jobs', { bodyLimit: config.uploadBytes }, async (req, reply) => {
+  app.post<{ Querystring: { filename: string; options?: string; inspectionId?: string; projectName?: string } }>('/api/jobs', { bodyLimit: config.uploadBytes }, async (req, reply) => {
     if (config.production) throw new JobError('PRODUCTION_READ_ONLY', 'Creating tile jobs is disabled on the hosted production instance. Clone the repository and run TileO locally.');
+    const projectName = parseProjectName(req.query.projectName);
     if (req.query.inspectionId) {
       const pending = pendingInspections.get(req.query.inspectionId);
       if (!pending || pending.expires <= Date.now()) throw new JobError('INSPECTION_EXPIRED', 'File inspection expired. Select the file again to inspect it.');
@@ -576,7 +613,7 @@ export async function createApp(jobs = new Jobs()) {
       const id = randomUUID(), input = `${id}${extname(pending.filename).toLowerCase()}`, final = join(config.data, 'input', input);
       await rename(pending.path, final);
       try {
-        const job = jobs.enqueue({ id, filename: pending.filename, input, options, size: pending.size, sha256: pending.sha256 });
+        const job = jobs.enqueue({ id, filename: pending.filename, projectName, input, options, size: pending.size, sha256: pending.sha256 });
         pendingInspections.delete(req.query.inspectionId);
         await rm(pending.directory, { recursive: true, force: true });
         reply.code(202); return publicJobWithEta(jobs, job);
@@ -619,7 +656,7 @@ export async function createApp(jobs = new Jobs()) {
       }
       const handle = await open(temp, 'r+'); try { await handle.sync(); } finally { await handle.close(); }
       await rename(temp, final);
-      const job = jobs.enqueue({ id, filename, input, options, size, sha256: hash.digest('hex') }); enqueued = true;
+      const job = jobs.enqueue({ id, filename, projectName, input, options, size, sha256: hash.digest('hex') }); enqueued = true;
       reply.code(202); return publicJobWithEta(jobs, job);
     } finally {
       uploads--; req.raw.setTimeout(0);
@@ -632,6 +669,7 @@ export async function createApp(jobs = new Jobs()) {
   });
   app.delete<{ Params: { id: string } }>('/api/jobs/:id', async req => {
     const job = jobById(req.params.id);
+    if (job.options.pipeline === 'elevation-group') throw httpError(409, 'GROUP_OWNED_JOB', 'This job publishes an elevation group. Delete the group with DELETE /api/elevation-groups/{groupId} to remove its sources, outputs and job together.');
     if (['QUEUED', 'RUNNING'].includes(job.status)) throw new JobError('INVALID_STATE', 'Running or queued jobs cannot be deleted.');
     const model3d = job.input.endsWith('.glb') || job.options.model3dArchive;
     const outputDir = join(config.data, 'output', job.output ?? `${job.id}-${job.attempt}`);
@@ -645,6 +683,28 @@ export async function createApp(jobs = new Jobs()) {
     jobs.remove(job.id);
     return { deleted: true, id: job.id };
   });
+  // Storage access for elevation-group prefix imports: same rules as /api/storage/inspect
+  // (session-bound credentials, admin connections, BYOC targets) without staging an object.
+  const storageAccess = async (req: Parameters<typeof ownerHash>[0], body: Record<string, unknown>) => {
+    if (config.production) throw new JobError('PRODUCTION_READ_ONLY', 'Storage imports are disabled on the hosted production instance.');
+    const owner = ownerHash(req);
+    const credentialId = body.credentialId === undefined || body.credentialId === '' ? undefined : String(body.credentialId);
+    let connectionId = body.connectionId === undefined || body.connectionId === '' ? undefined : String(body.connectionId);
+    let credentialTarget: { endpoint: string; region: string; bucket: string; prefix?: string } | undefined;
+    let bucket = String(body.bucket ?? '');
+    if (credentialId) {
+      const row = sealedLoader(credentialId);
+      if (!row || row.expiresAt <= Date.now()) throw new JobError('STORAGE_CREDENTIALS_EXPIRED', 'The supplied storage credentials expired or were revoked. Register new credentials and try again.');
+      if (row.ownerHash !== owner) throw new JobError('STORAGE_CREDENTIALS_MISSING', 'These credentials belong to another session. Register your own bucket credentials first.');
+      if (row.endpoint) { credentialTarget = { endpoint: row.endpoint, region: row.region, bucket: row.bucket, ...(row.prefix ? { prefix: row.prefix } : {}) }; bucket = row.bucket; }
+      else connectionId = row.connectionId;
+    }
+    if (!bucket) throw new JobError('INVALID_INPUT', 'Choose a bucket.');
+    const access = await resolveS3Access({ ...(connectionId ? { connectionId } : {}), ...(credentialId ? { credentialId, ownerHash: owner } : {}), ...(credentialTarget ? { credentialTarget } : {}) }, sealedLoader);
+    return { access, bucket };
+  };
+  const elevationGroups = registerElevationGroupRoutes(app, jobs, { presentJob: job => publicJobWithEta(jobs, job), sendFileRange, storageAccess });
+  await elevationGroups.ready;
   app.get<{ Params: { id: string } }>('/api/jobs/:id/log', async (req, reply) => {
     const job = jobById(req.params.id), path = join(config.data, 'logs', `${job.id}-${job.attempt}.log`);
     try { await stat(path); } catch { return reply.type('text/plain').send('No process log is available yet.'); }
@@ -768,7 +828,7 @@ export async function createApp(jobs = new Jobs()) {
       const file = join(path, 'scientific.tif');
       return reply.type('image/tiff').header('Content-Disposition', disposition(`${sourceBase}-scientific.tif`)).header('Content-Length', (await stat(file)).size).send(createReadStream(file));
     }
-    if (job.input.endsWith('.glb') || job.options.pipeline === 'elevation' || job.options.pipeline === 'scientific' || job.options.exportPmtiles) {
+    if (job.input.endsWith('.glb') || job.options.pipeline === 'elevation' || job.options.pipeline === 'elevation-group' || job.options.exportPmtiles) {
       const zip = new ZipFile();
       if (job.input.endsWith('.glb')) {
         const source = join(config.data, 'input', job.input);
@@ -788,7 +848,7 @@ export async function createApp(jobs = new Jobs()) {
       };
       await addDirectory(path);
       zip.end();
-      return reply.type('application/zip').header('Content-Disposition', disposition(`${sourceBase}-${job.options.pipeline === 'elevation' ? 'elevation' : job.input.endsWith('.glb') ? '3dtiles' : 'tiles'}.zip`)).send(zip.outputStream);
+      return reply.type('application/zip').header('Content-Disposition', disposition(`${sourceBase}-${job.options.pipeline === 'elevation' ? 'elevation' : job.options.pipeline === 'elevation-group' ? 'elevation-group' : job.input.endsWith('.glb') ? '3dtiles' : 'tiles'}.zip`)).send(zip.outputStream);
     }
     return reply.type('application/octet-stream').header('Content-Disposition', disposition(`${sourceBase}.mbtiles`)).header('Content-Length', (await stat(path)).size).send(createReadStream(path));
   });
@@ -1199,6 +1259,7 @@ export async function createApp(jobs = new Jobs()) {
     '/docs-playground.js': [join(root, 'web/docs-playground.js'), 'text/javascript; charset=utf-8'],
     '/app.js': [join(root, 'dist/web/app.js'), 'text/javascript'],
     '/icons.js': [join(root, 'dist/web/icons.js'), 'text/javascript'],
+    '/elevation-group.js': [join(root, 'dist/web/elevation-group.js'), 'text/javascript'],
     '/encoded-form.js': [join(root, 'dist/web/encoded-form.js'), 'text/javascript'],
     '/encoded-presets.js': [join(root, 'dist/encoded-presets.js'), 'text/javascript'],
     '/encoded-preview.js': [join(root, 'dist/web/encoded-preview.js'), 'text/javascript'],

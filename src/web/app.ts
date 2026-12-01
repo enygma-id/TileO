@@ -14,6 +14,7 @@ import { glbJsonSizeError } from '../glb-limits.js';
 import { iconElement } from './icons.js';
 import { fitBoundsZoom, landingSampleBounds, landingSampleData, landingSampleText, type LandingSample } from './landing-sample.js';
 import { propertiesHtml } from './popup.js';
+import { initElevationGroups } from './elevation-group.js';
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const field = (id: string) => element<HTMLInputElement>(id).value;
 let uploading: XMLHttpRequest | undefined;
@@ -1415,6 +1416,7 @@ element('job-form').addEventListener('submit', async event => {
   };
   if ('minZoom' in options && typeof options.minZoom === 'number' && typeof options.maxZoom === 'number' && options.minZoom > options.maxZoom) { notice('Minimum zoom cannot exceed maximum zoom.'); return; }
   if ('includeProperties' in options && Array.isArray((options as { includeProperties?: unknown }).includeProperties) && ((options as { includeProperties: string[] }).includeProperties.length === 0) && !window.confirm('No attributes selected. The output will be pure geometry. Continue?')) return;
+  const projectName = field('project-name').trim();
   if (inputSourceMode === 's3') {
     if (!inspectionId || !remoteDataset) { notice('Inspect the S3 object again before creating the job.'); return; }
     const submit = element<HTMLButtonElement>('submit'); submit.disabled = true;
@@ -1422,7 +1424,7 @@ element('job-form').addEventListener('submit', async event => {
     element('upload-status').querySelector('label')!.firstChild!.textContent = 'Creating remote job ';
     element<HTMLProgressElement>('upload-progress').removeAttribute('value'); element('upload-percent').textContent = '';
     try {
-      await api('/api/jobs/from-source', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ inspectionId, options }) });
+      await api('/api/jobs/from-source', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ inspectionId, options, ...(projectName ? { projectName } : {}) }) });
       resetJobForm(); notice('Remote URL job created. The worker will read the selected dataset from storage.'); await refresh();
     } catch (error) { notice(error instanceof Error ? error.message : String(error)); }
     finally { submit.disabled = false; element('upload-status').hidden = true; element<HTMLProgressElement>('upload-progress').value = 0; }
@@ -1433,7 +1435,7 @@ element('job-form').addEventListener('submit', async event => {
   element<HTMLButtonElement>('submit').disabled = true; element('upload-status').hidden = false;
   element('upload-status').querySelector('label')!.firstChild!.textContent = inspectionId ? 'Creating job ' : 'Uploading ';
   element<HTMLProgressElement>('upload-progress').value = 0; element('upload-percent').textContent = '0%';
-  const query = new URLSearchParams({ filename: localFile.name, options: JSON.stringify(options), ...(inspectionId ? { inspectionId } : {}) });
+  const query = new URLSearchParams({ filename: localFile.name, options: JSON.stringify(options), ...(inspectionId ? { inspectionId } : {}), ...(projectName ? { projectName } : {}) });
   xhr.open('POST', `/api/jobs?${query}`);
   xhr.setRequestHeader('Content-Type', 'application/octet-stream');
   xhr.upload.onprogress = event => { if (event.lengthComputable) { const pct = Math.round(event.loaded / event.total * 100); element<HTMLProgressElement>('upload-progress').value = pct; element('upload-percent').textContent = `${pct}%`; } };
@@ -1465,6 +1467,26 @@ function button(label: string, action: () => Promise<void>, className = 'seconda
   btn.append(document.createTextNode(icon && label ? ` ${label}` : label));
   btn.onclick = async () => { btn.disabled = true; try { await action(); } catch (error) { notice(String(error)); } finally { btn.disabled = false; } };
   return btn;
+}
+async function copyJobValue(value: string, label: string) {
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    const previous = document.activeElement;
+    const field = document.createElement('textarea');
+    field.value = value;
+    field.readOnly = true;
+    field.className = 'job-copy-buffer';
+    document.body.append(field);
+    field.select();
+    try {
+      if (!document.execCommand('copy')) throw new Error(`Could not copy the ${label.toLowerCase()}.`);
+    } finally {
+      field.remove();
+      if (previous instanceof HTMLElement) previous.focus();
+    }
+  }
+  notice(`${label} copied to clipboard.`);
 }
 const STATUS_ICON: Record<string, string> = {
   QUEUED: 'clock',
@@ -1669,7 +1691,7 @@ async function showVisualCompare(job: Job) {
             const georef = await (await api(`/api/jobs/${job.id}/source-georef`, { signal: lifetime.signal })).json();
             if (lifetime.signal.aborted) return;
             const { showOriginalTiff } = await import('./cog.js');
-            const cleanupTiff = await showOriginalTiff(sourceMap, gl, { url: `/api/jobs/${job.id}/source`, protocol: `tileo-compare-tiff-${job.id}`, georef, bounds: sourceBounds });
+            const cleanupTiff = await showOriginalTiff(sourceMap, gl, { url: `/api/jobs/${job.id}/source`, protocol: `tileo-compare-tiff-${job.id}`, georef, bounds: sourceBounds, tilt: false });
             if (lifetime.signal.aborted) { cleanupTiff(); return; }
             lifetime.signal.addEventListener('abort', cleanupTiff, { once: true });
             addSourceOutline(sourceMap, job);
@@ -1709,11 +1731,12 @@ function getJobDownloadOptions(job: Job): DownloadOption[] {
 
 function renderJobs(jobs?: Job[]) {
   if (jobs) {
-    const serialized = JSON.stringify(jobs);
-    if (serialized !== lastJobs) { lastJobs = serialized; allJobs = jobs; }
+    const listedJobs = jobs.filter(job => job.options.pipeline !== 'elevation-group' && !job.options.groupLayer);
+    const serialized = JSON.stringify(listedJobs);
+    if (serialized !== lastJobs) { lastJobs = serialized; allJobs = listedJobs; }
   }
   const query = element<HTMLInputElement>('job-search').value.trim().toLowerCase();
-  const filtered = allJobs.filter(job => !query || [job.filename, job.status, job.stage, job.code, job.error].some(value => value?.toLowerCase().includes(query)));
+  const filtered = allJobs.filter(job => !query || [job.id, job.projectName, job.filename, job.status, job.stage, job.code, job.error].some(value => value?.toLowerCase().includes(query)));
   const onMapIds = new Set(jobMapLayers.keys());
   if (activeJob && !jobMapLayers.size) onMapIds.add(activeJob.id);
   // Map layers are persistent context, not part of pagination. Keep every
@@ -1745,40 +1768,64 @@ function renderJobs(jobs?: Job[]) {
   for (const job of visibleJobs) {
     const article = document.createElement('article'); article.className = 'job';
     const isOnMap = onMapIds.has(job.id);
+    const head = document.createElement('div'); head.className = 'job-head';
+    const corner = document.createElement('div'); corner.className = 'job-corner';
     if (isOnMap) {
       article.classList.add('is-active');
-      const pinBar = document.createElement('div'); pinBar.className = 'job-pinbar';
-      const pin = document.createElement('span'); pin.className = 'job-pin';
-      pin.append(iconEl('map-location-dot'), document.createTextNode(' Showing on map'));
       const unpin = document.createElement('button'); unpin.type = 'button';
       unpin.className = 'job-unpin'; unpin.title = 'Remove this job from the map';
       unpin.append(iconEl('xmark'), document.createTextNode(' Remove'));
       unpin.onclick = () => jobMapLayers.has(job.id) ? removeJobMapLayer(job.id) : element<HTMLButtonElement>('btn-clear-preview').click();
-      pinBar.append(pin, unpin); article.append(pinBar);
+      corner.append(unpin);
     } else if (pinnedJobs.length && !browseHeadingAdded) {
       const heading = textNode('div', query ? 'Matching jobs' : 'Other jobs', 'jobs-section-label');
       list.append(heading); browseHeadingAdded = true;
     }
-    const head = document.createElement('div'); head.className = 'job-head';
-    const name = textNode('strong', job.filename);
-    name.title = `${job.filename} · created ${new Date(job.created).toLocaleString()}`;
-    const corner = document.createElement('span'); corner.className = 'job-corner';
-    corner.append(statusBadge(job.status), jobMenu(job));
-    head.append(name, corner); article.append(head);
-    article.append(textNode('p', `${job.source?.kind === 's3' ? 'S3 · ' : job.source?.kind === 'url' ? 'URL · ' : ''}${bytes(job.size)} · ${job.options.pipeline === 'elevation' ? job.options.elevationOutput !== 'cog' ? `COG + ${job.options.elevationOutput}` : 'Elevation COG' : job.options.pipeline === 'scientific' ? job.options.scientificOutput === 'encoded-tiles' ? 'Encoded raster PNG' : 'Scientific COG' : job.filename.toLowerCase().endsWith('.glb') ? '3D Tiles' : `Zoom ${job.options.minZoom}–${job.options.maxZoom}`} · ${new Date(job.created).toLocaleString()}`, 'hint'));
-    if (job.status === 'SUCCEEDED' && job.metadata && typeof job.metadata === 'object') {
-      const meta = job.metadata as { tileCount?: unknown; minZoom?: unknown; maxZoom?: unknown; maxTileBytes?: unknown; totalTileBytes?: unknown; cogBytes?: unknown; minKeptPct?: unknown; batch?: { active?: unknown; stream?: unknown; mode?: unknown; normalization?: unknown; featureCount?: unknown; batchCount?: unknown; fallback?: unknown } };
+    corner.append(jobMenu(job));
+    head.append(statusBadge(job.status), corner);
+    article.append(head);
+    const displayName = job.projectName ?? job.filename;
+    const title = document.createElement('div'); title.className = 'job-title';
+    const name = textNode('strong', displayName);
+    name.title = displayName;
+    const copyName = button('', () => copyJobValue(displayName, 'Name'), 'job-copy icon-only', 'copy');
+    copyName.title = 'Copy name';
+    copyName.setAttribute('aria-label', 'Copy name');
+    title.append(name, copyName);
+    article.append(title);
+    if (job.projectName) {
+      const sourceName = textNode('p', job.filename, 'job-source-name');
+      sourceName.title = job.filename;
+      article.append(sourceName);
+    }
+    const meta = job.status === 'SUCCEEDED' ? job.metadata : null;
+    const hasZoom = typeof meta?.minZoom === 'number' && typeof meta.maxZoom === 'number';
+    const kind = job.options.pipeline === 'elevation'
+      ? (job.options.elevationOutput === 'cog' ? 'Elevation COG' : `COG + ${job.options.elevationOutput}`)
+      : job.options.pipeline === 'scientific'
+        ? (job.options.scientificOutput === 'encoded-tiles' ? 'Encoded raster PNG' : 'Scientific COG')
+        : job.options.model3dArchive || job.filename.toLowerCase().endsWith('.glb') ? '3D Tiles' : '';
+    const summary = document.createElement('div'); summary.className = 'job-facts';
+    const source = job.source?.kind === 's3' ? 'S3' : job.source?.kind === 'url' ? 'URL' : '';
+    if (kind) summary.append(textNode('span', kind));
+    else if (!hasZoom) summary.append(textNode('span', `Zoom ${job.options.minZoom}–${job.options.maxZoom}`));
+    summary.append(textNode('span', `${source ? `${source} · ` : ''}${fmtSize(job.size)} input`));
+    const created = textNode('time', new Date(job.created).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })) as HTMLTimeElement;
+    created.dateTime = job.created;
+    summary.append(created);
+    article.append(summary);
+    if (meta) {
       const parts: string[] = [];
       const outBytes = typeof meta.totalTileBytes === 'number' && meta.totalTileBytes > 0
-        ? meta.totalTileBytes + (typeof meta.cogBytes === 'number' && meta.cogBytes > 0 ? meta.cogBytes : 0)
+        ? meta.totalTileBytes + (typeof meta.cogBytes === 'number' ? Math.max(0, meta.cogBytes) : 0)
         : typeof meta.cogBytes === 'number' && meta.cogBytes > 0 ? meta.cogBytes : 0;
-      if (outBytes > 0) parts.push(`output ${fmtSize(outBytes)}`);
       if (typeof meta.tileCount === 'number') parts.push(`${meta.tileCount.toLocaleString()} tiles`);
-      if (typeof meta.minZoom === 'number' && typeof meta.maxZoom === 'number') parts.push(`Zoom ${meta.minZoom}–${meta.maxZoom}`);
+      if (hasZoom) parts.push(`Zoom ${meta.minZoom}–${meta.maxZoom}`);
+      if (outBytes > 0) parts.push(`${fmtSize(outBytes)} output`);
       if (typeof meta.maxTileBytes === 'number' && meta.maxTileBytes > 0) parts.push(`largest ${formatTileBytes(meta.maxTileBytes)}/tile`);
       if (typeof meta.minKeptPct === 'number' && meta.minKeptPct < 100) parts.push(`thinned to ${meta.minKeptPct}% at low zooms`);
       if (meta.batch && typeof meta.batch === 'object') {
-        const b = meta.batch;
+        const b = meta.batch as Record<string, unknown>;
         if (b.active === true) {
           const how = b.stream === true ? 'stream' : 'file';
           const norm = typeof b.normalization === 'string' ? ` ${b.normalization}` : '';
@@ -1787,10 +1834,27 @@ function renderJobs(jobs?: Job[]) {
           parts.push(`batch ${how}${norm}${feats}${batches}`);
         } else if (typeof b.fallback === 'string' && b.fallback) parts.push(`fallback ${b.fallback}`);
       }
-      if (parts.length) article.append(textNode('p', parts.join(' · '), 'hint result'));
+      if (parts.length) {
+        const result = document.createElement('div'); result.className = 'job-facts job-result';
+        result.append(...parts.map(part => textNode('span', part)));
+        article.append(result);
+      }
     }
-    article.append(textNode('p', job.stage, 'stage'));
-    if (job.status === 'RUNNING') { const p = document.createElement('progress'); p.max = 100; p.value = job.progress; p.setAttribute('aria-label', `Completed stages: ${job.progress}%`); article.append(p); const eta = etaText(job); if (eta) article.append(textNode('p', eta, 'hint')); }
+    if (job.status === 'RUNNING') {
+      const progress = document.createElement('div'); progress.className = 'job-progress';
+      const progressLabel = document.createElement('div'); progressLabel.className = 'job-progress-label';
+      progressLabel.append(textNode('span', job.stage), textNode('span', `${job.progress}%`));
+      const bar = document.createElement('progress');
+      bar.max = 100;
+      bar.value = job.progress;
+      bar.setAttribute('aria-label', `Processing progress: ${job.progress}%`);
+      progress.append(progressLabel, bar);
+      const eta = etaText(job);
+      if (eta) progress.append(textNode('p', eta, 'job-eta'));
+      article.append(progress);
+    } else if (job.stage && job.stage.toUpperCase() !== job.status && !(job.status === 'SUCCEEDED' && job.stage === 'Complete')) {
+      article.append(textNode('p', job.stage, 'stage'));
+    }
     if (job.error) article.append(textNode('p', `${job.code}: ${job.error}`, 'error'));
     const actions = document.createElement('div'); actions.className = 'job-toolbar';
     const main = document.createElement('div'); main.className = 'job-tools';
@@ -1808,15 +1872,6 @@ function renderJobs(jobs?: Job[]) {
       }, `job-preview${isOnMap ? ' active' : ''}`, isOnMap ? 'crosshairs' : 'layer-group');
       previewBtn.title = isOnMap ? 'Center the map on this result' : exclusivePreview ? 'Open this dedicated preview; current job layers will be cleared' : 'Add this result without removing existing job layers';
       main.append(previewBtn);
-      if (job.options.scientificOutput === 'encoded-tiles') {
-        const metadataLink = document.createElement('a');
-        metadataLink.className = 'secondary job-action';
-        metadataLink.href = `/api/jobs/${job.id}/tilejson`;
-        metadataLink.target = '_blank';
-        metadataLink.rel = 'noopener';
-        metadataLink.textContent = 'TileJSON';
-        main.append(metadataLink);
-      }
       // Short visible label keeps one tidy row; the full name stays available
       // to assistive tech (and the existing browser test) via aria-label.
       const fullLabel = ['elevation', 'scientific'].includes(String(job.metadata?.kind)) ? job.metadata?.kind === 'elevation' && job.options.elevationOutput !== 'cog' ? 'Download elevation' : 'Download COG' : job.metadata?.kind === 'model3d' ? 'Download 3D Tiles' : job.options.exportPmtiles && job.options.scientificOutput !== 'encoded-tiles' ? 'Download tiles' : 'Download MBTiles';
@@ -1879,8 +1934,22 @@ function renderJobs(jobs?: Job[]) {
         group.append(toggleBtn, menu);
         main.append(group);
       }
+      if (job.options.scientificOutput === 'encoded-tiles') {
+        const metadataLink = document.createElement('a');
+        metadataLink.className = 'secondary job-action';
+        metadataLink.href = `/api/jobs/${job.id}/tilejson`;
+        metadataLink.target = '_blank';
+        metadataLink.rel = 'noopener';
+        metadataLink.textContent = 'TileJSON';
+        main.append(metadataLink);
+      }
     }
     actions.append(main);
+    const identity = document.createElement('div'); identity.className = 'job-identity';
+    const id = textNode('code', job.id);
+    id.title = job.id;
+    identity.append(id, button('Copy ID', () => copyJobValue(job.id, 'Job ID'), 'job-copy', 'copy'));
+    actions.append(identity);
     article.append(actions); list.append(article);
   }
 }
@@ -2024,6 +2093,19 @@ function openLandingSample(job: Job) {
     queueMicrotask(() => element('copy-landing-sample').focus());
   }
 }
+async function viewJobLog(id: string) {
+  element('log-text').textContent = await (await api(`/api/jobs/${id}/log`)).text();
+  element<HTMLDialogElement>('log-dialog').showModal();
+}
+
+async function deleteJob(id: string, name: string) {
+  if (!window.confirm(`Delete ${name} and its generated files?`)) return;
+  await api(`/api/jobs/${id}`, { method: 'DELETE' });
+  if (jobMapLayers.has(id)) removeJobMapLayer(id);
+  else if (activeJob?.id === id) element<HTMLButtonElement>('btn-clear-preview').click();
+  await refresh();
+}
+
 function jobMenu(job: Job) {
   const wrap = document.createElement('span');
   wrap.className = 'menu-wrap';
@@ -2053,16 +2135,8 @@ function jobMenu(job: Job) {
       }));
       */
     }
-    menu.append(menuItem('file-lines', 'View log', async () => {
-      element('log-text').textContent = await (await api(`/api/jobs/${job.id}/log`)).text(); element<HTMLDialogElement>('log-dialog').showModal();
-    }));
-    if (['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(job.status)) menu.append(menuItem('trash', 'Delete', async () => {
-      if (!window.confirm(`Delete ${job.filename} and its generated files?`)) return;
-      await api(`/api/jobs/${job.id}`, { method: 'DELETE' });
-      if (jobMapLayers.has(job.id)) removeJobMapLayer(job.id);
-      else if (activeJob?.id === job.id) element<HTMLButtonElement>('btn-clear-preview').click();
-      await refresh();
-    }, true));
+    menu.append(menuItem('file-lines', 'View log', () => viewJobLog(job.id)));
+    if (['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(job.status)) menu.append(menuItem('trash', 'Delete', () => deleteJob(job.id, job.filename), true));
     wrap.append(menu);
     menu.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true });
   }
@@ -3177,7 +3251,7 @@ async function addStandardJobMapLayer(job: Job) {
   updateJobMapLayerStatus(jobMapLayers.size === 1);
 }
 
-async function preview(job: Job) {
+async function preview(job: Job, cogUrl?: string, tilesUrl?: string) {
   if (!job.metadata) return;
   if (!['elevation', 'scientific', 'model3d', 'encoded-raster'].includes(String(job.metadata.kind))) {
     const queued = jobMapLayerQueue.then(() => addStandardJobMapLayer(job));
@@ -3234,17 +3308,22 @@ async function preview(job: Job) {
     previewMap.once('load', async () => {
       if (map !== previewMap) return;
       if (terrain) {
-        previewMap.addSource('elevation', { type: 'raster-dem', tiles: [`${location.origin}/api/jobs/${job.id}/tiles/{z}/{x}/{y}`], tileSize: 256, encoding: job.options.elevationOutput === 'terrarium' ? 'terrarium' : 'mapbox', minzoom: job.options.minZoom, maxzoom: job.options.maxZoom, ...(bounds ? { bounds } : {}) });
+        previewMap.addSource('elevation', { type: 'raster-dem', tiles: [tilesUrl ? `${location.origin}${tilesUrl}` : `${location.origin}/api/jobs/${job.id}/tiles/{z}/{x}/{y}`], tileSize: 256, encoding: job.options.elevationOutput === 'terrarium' ? 'terrarium' : 'mapbox', minzoom: job.options.minZoom, maxzoom: job.options.maxZoom, ...(bounds ? { bounds } : {}) });
         previewMap.setTerrain({ source: 'elevation', exaggeration: 1 });
         previewMap.addLayer({ id: 'elevation-hillshade', type: 'hillshade', source: 'elevation' });
+        try {
+          const stats = (job.metadata?.sourceStatistics ?? {}) as Record<string, string>, factor = job.options.elevationUnit === 'ft' ? 0.3048 : 1, cog = job.metadata?.cog as { scale?: number; offset?: number } | undefined;
+          const lo = (Number(stats.STATISTICS_MINIMUM) * (cog?.scale ?? 1) + (cog?.offset ?? 0)) * factor, hi = (Number(stats.STATISTICS_MAXIMUM) * (cog?.scale ?? 1) + (cog?.offset ?? 0)) * factor;
+          if (Number.isFinite(lo) && Number.isFinite(hi)) { const { elevationLegend } = await import('./cog.js'); if (map === previewMap) previewMap.addControl(elevationLegend({ kind: job.options.elevationKind ?? 'dem', unit: 'm', minimum: Math.min(lo, hi), maximum: Math.max(lo, hi), terrain: true, heightReference: job.options.heightReference }), 'bottom-right'); }
+        } catch { /* legend is optional */ }
       } else {
-        try { const { showCog } = await import('./cog.js'); if (map === previewMap) await showCog(previewMap, maplibregl, job); }
+        try { const { showCog } = await import('./cog.js'); if (map === previewMap) await showCog(previewMap, maplibregl, job, false, cogUrl); }
         catch (error) { if (map === previewMap) notice(`COG preview: ${String(error)}`); }
       }
     });
     previewMap.on('error', event => notice(`${job.metadata?.kind === 'scientific' ? 'Scientific raster' : 'Elevation'} preview: ${event.error?.message ?? 'Tile could not be loaded.'}`));
     showLoadedBadge(job.filename, job.metadata?.kind === 'scientific' ? 'Scientific COG · numeric values preserved' : `${terrain ? job.options.elevationOutput === 'terrarium' ? 'Terrarium' : 'Terrain-RGB' : 'COG elevation'} · ${job.options.elevationKind?.toUpperCase()} · ${job.options.heightReference}`, bounds ?? null, undefined, true);
-    notice(terrain ? `Missing terrain pixels use the chosen display height (${job.options.terrainNoDataHeight} m). Vertical heights have not been converted between datums.` : job.metadata?.kind === 'scientific' ? 'Scientific COG colors show the source range. NoData is transparent; pixels are loaded on demand with HTTP Range.' : 'COG elevation colors show source heights. NoData is transparent; pixels are loaded on demand with HTTP Range.');
+    notice(terrain ? `Missing terrain pixels use the chosen display height (${job.options.terrainNoDataHeight} m). Vertical heights have not been converted between datums.` : job.metadata?.kind === 'scientific' ? 'Scientific COG colors show the source range. NoData is transparent; pixels are loaded on demand with HTTP Range.' : 'COG elevation preview: colors and 3D relief show source heights (tilt the map to see them). NoData is transparent and only the visible area is loaded on demand.');
     return;
   }
 
@@ -3354,6 +3433,17 @@ window.addEventListener('resize', () => map?.resize());
 
 updateDatasetFormState();
 void initMap();
+async function getJob(id: string): Promise<Job> {
+  return (await api(`/api/jobs/${id}`)).json();
+}
+initElevationGroups({
+  api, notice, getMap: () => map, readOnly: () => productionReadOnly,
+  previewCog: (job, url) => preview(job as unknown as Job, url),
+  previewTiles: (job, url) => preview(job as unknown as Job, undefined, url),
+  previewJob: async id => { await preview(await getJob(id)); },
+  benchmarkJob: async id => { await benchmarkJob(await getJob(id)); },
+  viewJobLog, deleteJob, copyJobValue,
+});
 await refresh(); setInterval(() => void refresh(), 2500);
 
 
