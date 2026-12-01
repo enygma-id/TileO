@@ -2,7 +2,7 @@
 
 This inventory is generated from the committed `package-lock.json` and `third-party/MANIFEST.json`. It lists **284 non-root entries** (direct, transitive, development and platform-optional packages).
 
-- `package-lock.json` SHA-256: `77df22a6d9603a36d23b398d6e89abec6cae87843eb23a3b38455639d23f7460`
+- `package-lock.json` SHA-256: `529a756971014e7a64bde8979b85d06e2075336bbc9eda6a75af8da2a6a63994`
 - Runtime entries: **222** · runtime-optional: **5** · development: **57**
 - Notice evidence: **248** verified from exact upstream tarballs · **36** metadata-only · **0** failed
 - Verification date: 2026-12-01 (scripts/verify-npm-notices.js@1)
@@ -188,7 +188,7 @@ This inventory is generated from the committed `package-lock.json` and `third-pa
 | `atomic-sleep` | 1.0.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `avvio` | 9.3.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `base64-js` | 1.5.1 | `MIT` | runtime-optional | `verified_upstream_tarball` | `LICENSE.txt` |
-| `better-sqlite3` | 13.0.3 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
+| `better-sqlite3` | 13.2.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `bidi-js` | 1.1.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `brotli` | 1.3.3 | `MIT` | runtime-optional | `metadata_only_no_license_file` | `package.json` |
 | `buf-compare` | 1.0.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
