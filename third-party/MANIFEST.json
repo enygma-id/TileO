@@ -2,7 +2,7 @@
   "project": "TileO",
   "source": "TileO committed repository inventory",
   "reference_lockfile": "package-lock.json",
-  "reference_lockfile_sha256": "ff0b52d25f342175d540f0df2cf14135062e1f13d0921947dc9186325b93c055",
+  "reference_lockfile_sha256": "eae461676ef27856d0e4add556e4799398b3e114eaf20f53e69771344288082e",
   "package_count": 284,
   "notice_source": "THIRD-PARTY-NOTICES.md",
   "meaning": "Full declared npm inventory with upstream notice evidence. metadata_only_no_license_file entries are explicitly identified and are not represented as verified upstream license files.",
@@ -3542,24 +3542,24 @@
     {
       "package_path": "node_modules/@playwright/test",
       "name": "@playwright/test",
-      "version": "1.65.0",
+      "version": "1.65.1",
       "declared_license": "Apache-2.0",
       "notice_license": "Apache-2.0",
       "notice_source": "package/LICENSE",
       "notice_sha256": "45873d00a0dd243596deb4aa23b2493b3d1f0671921bf2538ea431d7380220eb",
-      "notice_file": "third-party/licenses/npm/@playwright/test/1.65.0/LICENSE.txt",
+      "notice_file": "third-party/licenses/npm/@playwright/test/1.65.1/LICENSE.txt",
       "dev": true,
       "optional": false,
-      "integrity": "sha512-iGURLGuKDLakSEl7Pgfv8h7f+XLT+V861Wfhz0zlEl5nyFuKUopdkFBPKqTllTUp06aOwPuH8iuUEb3yp3MpbQ==",
-      "resolved": "https://registry.npmjs.org/@playwright/test/-/test-1.65.0.tgz",
+      "integrity": "sha512-y+NCIRm2LvY4slUVWvGh1nujJ8RF/hEisIsq2mtUPgdQC4L701bq5hZGMhrpeXjACvwvO9tj5dJqhvM6TP9lbw==",
+      "resolved": "https://registry.npmjs.org/@playwright/test/-/test-1.65.1.tgz",
       "evidence": "Notice text collected in the TileO third-party license archive; completeness of the version-specific upstream LICENSE/NOTICE and copyright notices remains subject to independent release-time verification",
       "verification_status": "named_license_notice_collected_unverified",
       "scope": "development",
       "upstream_verification": {
         "status": "verified_upstream_tarball",
         "verifier": "scripts/verify-npm-notices.js@1",
-        "verified_at": "2026-11-11",
-        "tarball_sha256": "2f8c414b270504d18743ff7aab16ad686c0e6eedfe55697c8e9c98b3dc093523",
+        "verified_at": "2026-12-01",
+        "tarball_sha256": "025a0b1ab36fd4e5f4ede6c9397020b9c3805d8f19c75a16989a02d70a88f37b",
         "package_json_license": "Apache-2.0",
         "files": [
           {
@@ -3575,7 +3575,7 @@
             "bytes": 254
           }
         ],
-        "note": "corpus matches upstream tarball"
+        "note": "corpus updated (2 mismatch)"
       }
     },
     {
@@ -4041,24 +4041,24 @@
     {
       "package_path": "node_modules/@types/node",
       "name": "@types/node",
-      "version": "24.19.2",
+      "version": "24.19.4",
       "declared_license": "MIT",
       "notice_license": "MIT",
       "notice_source": "node v24.19/LICENSE",
       "notice_sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
-      "notice_file": "third-party/licenses/npm/@types/node/24.19.2/LICENSE.txt",
+      "notice_file": "third-party/licenses/npm/@types/node/24.19.4/LICENSE.txt",
       "dev": false,
       "optional": false,
-      "integrity": "sha512-93d49wCWJkCyN87MxLpNN6KXPCwFw7bVUg79mGUV1OS40JGWwVCr8n61DXCSqz7CV6/VfPkb7xec7uP2M+QHWQ==",
-      "resolved": "https://registry.npmjs.org/@types/node/-/node-24.19.2.tgz",
+      "integrity": "sha512-s04odlR3ksJrLu7QLi+pddkWLD0RmSbcP9KuWn2/ozQKAp/YgwBC/6x9kJj8yAzZnGPfxePm7zm7nysVPCRagw==",
+      "resolved": "https://registry.npmjs.org/@types/node/-/node-24.19.4.tgz",
       "evidence": "Notice text collected in the TileO third-party license archive; completeness of the version-specific upstream LICENSE/NOTICE and copyright notices remains subject to independent release-time verification",
       "verification_status": "named_license_notice_collected_unverified",
       "scope": "runtime",
       "upstream_verification": {
         "status": "verified_upstream_tarball",
         "verifier": "scripts/verify-npm-notices.js@1",
-        "verified_at": "2026-11-11",
-        "tarball_sha256": "e01cc90bdafb14295f15a8dfbcddd37834250e9dfab4763ff686fb751915d9ce",
+        "verified_at": "2026-12-01",
+        "tarball_sha256": "8690bfe81dcd0dd4c62284edd4ab0526be15dae1d6654a7d652c5ccaf2288a27",
         "package_json_license": null,
         "files": [
           {
@@ -4068,7 +4068,7 @@
             "bytes": 1141
           }
         ],
-        "note": "corpus matches upstream tarball"
+        "note": "corpus updated (1 mismatch)"
       }
     },
     {
@@ -4167,6 +4167,37 @@
       "notice_file": "third-party/licenses/npm/@types/vt-pbf/3.1.1/LICENSE.txt",
       "notice_sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
       "notice_source": "vt-pbf/LICENSE"
+    },
+    {
+      "package_path": "node_modules/@types/yauzl",
+      "name": "@types/yauzl",
+      "version": "3.4.0",
+      "declared_license": "MIT",
+      "dev": true,
+      "optional": false,
+      "scope": "development",
+      "integrity": "sha512-NRPn5w6h8dhcnmx3YIRQcqMywY/+nND/uOkJessedcrowO3C0AssHp3tMJpxKAwOhFOo0OV1y9VtsC5hbKKBAw==",
+      "resolved": "https://registry.npmjs.org/@types/yauzl/-/yauzl-3.4.0.tgz",
+      "upstream_verification": {
+        "status": "verified_upstream_tarball",
+        "verifier": "scripts/verify-npm-notices.js@1",
+        "verified_at": "2026-11-24",
+        "tarball_sha256": "ec097b0820d9e7b3054e9d8006453a232447a9ef187eef2b9739a6f44d21f99e",
+        "package_json_license": null,
+        "files": [
+          {
+            "upstream": "yauzl/LICENSE",
+            "stored": "LICENSE.txt",
+            "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
+            "bytes": 1141
+          }
+        ],
+        "note": "corpus updated (1 mismatch)"
+      },
+      "notice_license": "MIT",
+      "notice_file": "third-party/licenses/npm/@types/yauzl/3.4.0/LICENSE.txt",
+      "notice_sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
+      "notice_source": "yauzl/LICENSE"
     },
     {
       "package_path": "node_modules/@typescript/typescript-aix-ppc64",
@@ -5808,18 +5839,18 @@
     {
       "package_path": "node_modules/fast-check",
       "name": "fast-check",
-      "version": "4.10.2",
+      "version": "4.11.0",
       "declared_license": "MIT",
       "dev": true,
       "optional": false,
       "scope": "development",
-      "integrity": "sha512-iK2f+YrcmoeGqk6fA0ea2bptcu/itMIm4NfEozq6N25+aG6h7s5HZbB/k1aV7b5w5sFLMCbbtRUsTVR+BgC3xw==",
-      "resolved": "https://registry.npmjs.org/fast-check/-/fast-check-4.10.2.tgz",
+      "integrity": "sha512-V4Uc238rhQOdQlc+Gz7JG6SGBtrWnWL8d/6RyiBeCMcNKMhF6DZ0KkAVHJSyNV5r4lA0PmIpZ6iRpTVoz4qjoA==",
+      "resolved": "https://registry.npmjs.org/fast-check/-/fast-check-4.11.0.tgz",
       "upstream_verification": {
         "status": "verified_upstream_tarball",
         "verifier": "scripts/verify-npm-notices.js@1",
-        "verified_at": "2026-11-11",
-        "tarball_sha256": "da0089e325d00454033ad690d22af2e54d460fbe72a62b432c5d8d65c70ad0c7",
+        "verified_at": "2026-12-01",
+        "tarball_sha256": "bf5721ede5fd693682a44ebf5e34c74b33de5ca8bb5586dc557b7d9c76e9d5bc",
         "package_json_license": "MIT",
         "files": [
           {
@@ -5829,10 +5860,10 @@
             "bytes": 1071
           }
         ],
-        "note": "corpus matches upstream tarball"
+        "note": "corpus updated (1 mismatch)"
       },
       "notice_license": "MIT",
-      "notice_file": "third-party/licenses/npm/fast-check/4.10.2/LICENSE.txt",
+      "notice_file": "third-party/licenses/npm/fast-check/4.11.0/LICENSE.txt",
       "notice_sha256": "b2bd24f5c975f659433271170b17e0a769b12ef8065bbca6dcd5511d57e94ce0",
       "notice_source": "package/LICENSE"
     },
@@ -7617,6 +7648,37 @@
       }
     },
     {
+      "package_path": "node_modules/pend",
+      "name": "pend",
+      "version": "1.2.0",
+      "declared_license": "MIT",
+      "dev": false,
+      "optional": false,
+      "scope": "runtime",
+      "integrity": "sha512-F3asv42UuXchdzt+xXqfW1OGlVBe+mxa2mqI0pg5yAHZPvFmY3Y6drSf/GQ1A86WgWEN9Kzh/WrgKa6iGcHXLg==",
+      "resolved": "https://registry.npmjs.org/pend/-/pend-1.2.0.tgz",
+      "upstream_verification": {
+        "status": "verified_upstream_tarball",
+        "verifier": "scripts/verify-npm-notices.js@1",
+        "verified_at": "2026-11-24",
+        "tarball_sha256": "a12f279b25a9df710b52a9892bad00bdeeb862a9b5d1e4f4db77131129436d7f",
+        "package_json_license": "MIT",
+        "files": [
+          {
+            "upstream": "package/LICENSE",
+            "stored": "LICENSE.txt",
+            "sha256": "7e64acffcb0d20d33f5a86949ffd4a99ae045b10c7332a9c3a58635876c16880",
+            "bytes": 1082
+          }
+        ],
+        "note": "corpus updated (1 mismatch)"
+      },
+      "notice_license": "MIT",
+      "notice_file": "third-party/licenses/npm/pend/1.2.0/LICENSE.txt",
+      "notice_sha256": "7e64acffcb0d20d33f5a86949ffd4a99ae045b10c7332a9c3a58635876c16880",
+      "notice_source": "package/LICENSE"
+    },
+    {
       "package_path": "node_modules/pino",
       "name": "pino",
       "version": "10.4.0",
@@ -7718,24 +7780,24 @@
     {
       "package_path": "node_modules/playwright",
       "name": "playwright",
-      "version": "1.65.0",
+      "version": "1.65.1",
       "declared_license": "Apache-2.0",
       "notice_license": "Apache-2.0",
       "notice_source": "package/LICENSE",
       "notice_sha256": "45873d00a0dd243596deb4aa23b2493b3d1f0671921bf2538ea431d7380220eb",
-      "notice_file": "third-party/licenses/npm/playwright/1.65.0/LICENSE.txt",
+      "notice_file": "third-party/licenses/npm/playwright/1.65.1/LICENSE.txt",
       "dev": true,
       "optional": false,
-      "integrity": "sha512-F3AMWcR44qMBt4kq+6Kb6mX7bjGXshktKFOPULd7reED6ZJWevjbNRqysP7q+AATE9kdPEZBibex1BYsvpVoeA==",
-      "resolved": "https://registry.npmjs.org/playwright/-/playwright-1.65.0.tgz",
+      "integrity": "sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==",
+      "resolved": "https://registry.npmjs.org/playwright/-/playwright-1.65.1.tgz",
       "evidence": "Notice text collected in the TileO third-party license archive; completeness of the version-specific upstream LICENSE/NOTICE and copyright notices remains subject to independent release-time verification",
       "verification_status": "named_license_notice_collected_unverified",
       "scope": "development",
       "upstream_verification": {
         "status": "verified_upstream_tarball",
         "verifier": "scripts/verify-npm-notices.js@1",
-        "verified_at": "2026-11-11",
-        "tarball_sha256": "5c535e6d0b00411c7b926f2f39aeaa80b9daa9ccfa2dd5c21db718cd8808aa42",
+        "verified_at": "2026-12-01",
+        "tarball_sha256": "e2ebec5abb40f511c7a4442e83042fd8a4e654c3367e120b76e94a61a8f91e01",
         "package_json_license": "Apache-2.0",
         "files": [
           {
@@ -7751,30 +7813,30 @@
             "bytes": 254
           }
         ],
-        "note": "corpus matches upstream tarball"
+        "note": "corpus updated (2 mismatch)"
       }
     },
     {
       "package_path": "node_modules/playwright-core",
       "name": "playwright-core",
-      "version": "1.65.0",
+      "version": "1.65.1",
       "declared_license": "Apache-2.0",
       "notice_license": "Apache-2.0",
       "notice_source": "package/LICENSE",
       "notice_sha256": "45873d00a0dd243596deb4aa23b2493b3d1f0671921bf2538ea431d7380220eb",
-      "notice_file": "third-party/licenses/npm/playwright-core/1.65.0/LICENSE.txt",
+      "notice_file": "third-party/licenses/npm/playwright-core/1.65.1/LICENSE.txt",
       "dev": true,
       "optional": false,
-      "integrity": "sha512-vNSKgH6YqtN7cdT/L334zo0a+YwkrpicyrHJlWWPIm/Q+Nn2SWInil01oT0mbu96U4GgoRtCYQD9CzJQgju+lA==",
-      "resolved": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.65.0.tgz",
+      "integrity": "sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==",
+      "resolved": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.65.1.tgz",
       "evidence": "Notice text collected in the TileO third-party license archive; completeness of the version-specific upstream LICENSE/NOTICE and copyright notices remains subject to independent release-time verification",
       "verification_status": "named_license_notice_collected_unverified",
       "scope": "development",
       "upstream_verification": {
         "status": "verified_upstream_tarball",
         "verifier": "scripts/verify-npm-notices.js@1",
-        "verified_at": "2026-11-11",
-        "tarball_sha256": "315247c55a793ca760b2f05bdcee0e6a53fd65b1f22d1d3de8323c8c9395add3",
+        "verified_at": "2026-12-01",
+        "tarball_sha256": "6f5a60be62a4fddfbe7d10c448d8fbd54547da3358f2f8a04211440471ee863e",
         "package_json_license": "Apache-2.0",
         "files": [
           {
@@ -7790,7 +7852,7 @@
             "bytes": 254
           }
         ],
-        "note": "corpus matches upstream tarball"
+        "note": "corpus updated (2 mismatch)"
       }
     },
     {
@@ -9250,6 +9312,37 @@
       }
     },
     {
+      "package_path": "node_modules/yauzl",
+      "name": "yauzl",
+      "version": "3.4.0",
+      "declared_license": "MIT",
+      "dev": false,
+      "optional": false,
+      "scope": "runtime",
+      "integrity": "sha512-jIH9yLR9wqr0wOS0TpBvo/g/2UgZH5qePVbjgRliiF0BYvOZyaBknKsF+x9Iht0O6sqgnB93rCICdOZFecJuDw==",
+      "resolved": "https://registry.npmjs.org/yauzl/-/yauzl-3.4.0.tgz",
+      "upstream_verification": {
+        "status": "verified_upstream_tarball",
+        "verifier": "scripts/verify-npm-notices.js@1",
+        "verified_at": "2026-11-24",
+        "tarball_sha256": "ec962fa3205d4be5849f0fc3bebd0492b0abe8acf402656fd80490531fa8ba88",
+        "package_json_license": "MIT",
+        "files": [
+          {
+            "upstream": "package/LICENSE",
+            "stored": "LICENSE.txt",
+            "sha256": "b303783d5eb7ca50b853ffa5f145e4e7998fab339831d848f507ca6cd970577a",
+            "bytes": 1077
+          }
+        ],
+        "note": "corpus updated (1 mismatch)"
+      },
+      "notice_license": "MIT",
+      "notice_file": "third-party/licenses/npm/yauzl/3.4.0/LICENSE.txt",
+      "notice_sha256": "b303783d5eb7ca50b853ffa5f145e4e7998fab339831d848f507ca6cd970577a",
+      "notice_source": "package/LICENSE"
+    },
+    {
       "package_path": "node_modules/yazl",
       "name": "yazl",
       "version": "3.3.1",
@@ -9380,104 +9473,11 @@
         ],
         "note": "corpus matches upstream tarball"
       }
-    },
-    {
-      "package_path": "node_modules/@types/yauzl",
-      "name": "@types/yauzl",
-      "version": "3.4.0",
-      "declared_license": "MIT",
-      "dev": true,
-      "optional": false,
-      "scope": "development",
-      "integrity": "sha512-NRPn5w6h8dhcnmx3YIRQcqMywY/+nND/uOkJessedcrowO3C0AssHp3tMJpxKAwOhFOo0OV1y9VtsC5hbKKBAw==",
-      "resolved": "https://registry.npmjs.org/@types/yauzl/-/yauzl-3.4.0.tgz",
-      "upstream_verification": {
-        "status": "verified_upstream_tarball",
-        "verifier": "scripts/verify-npm-notices.js@1",
-        "verified_at": "2026-11-24",
-        "tarball_sha256": "ec097b0820d9e7b3054e9d8006453a232447a9ef187eef2b9739a6f44d21f99e",
-        "package_json_license": null,
-        "files": [
-          {
-            "upstream": "yauzl/LICENSE",
-            "stored": "LICENSE.txt",
-            "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
-            "bytes": 1141
-          }
-        ],
-        "note": "corpus updated (1 mismatch)"
-      },
-      "notice_license": "MIT",
-      "notice_file": "third-party/licenses/npm/@types/yauzl/3.4.0/LICENSE.txt",
-      "notice_sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
-      "notice_source": "yauzl/LICENSE"
-    },
-    {
-      "package_path": "node_modules/yauzl",
-      "name": "yauzl",
-      "version": "3.4.0",
-      "declared_license": "MIT",
-      "dev": false,
-      "optional": false,
-      "scope": "runtime",
-      "integrity": "sha512-jIH9yLR9wqr0wOS0TpBvo/g/2UgZH5qePVbjgRliiF0BYvOZyaBknKsF+x9Iht0O6sqgnB93rCICdOZFecJuDw==",
-      "resolved": "https://registry.npmjs.org/yauzl/-/yauzl-3.4.0.tgz",
-      "upstream_verification": {
-        "status": "verified_upstream_tarball",
-        "verifier": "scripts/verify-npm-notices.js@1",
-        "verified_at": "2026-11-24",
-        "tarball_sha256": "ec962fa3205d4be5849f0fc3bebd0492b0abe8acf402656fd80490531fa8ba88",
-        "package_json_license": "MIT",
-        "files": [
-          {
-            "upstream": "package/LICENSE",
-            "stored": "LICENSE.txt",
-            "sha256": "b303783d5eb7ca50b853ffa5f145e4e7998fab339831d848f507ca6cd970577a",
-            "bytes": 1077
-          }
-        ],
-        "note": "corpus updated (1 mismatch)"
-      },
-      "notice_license": "MIT",
-      "notice_file": "third-party/licenses/npm/yauzl/3.4.0/LICENSE.txt",
-      "notice_sha256": "b303783d5eb7ca50b853ffa5f145e4e7998fab339831d848f507ca6cd970577a",
-      "notice_source": "package/LICENSE"
-    },
-    {
-      "package_path": "node_modules/pend",
-      "name": "pend",
-      "version": "1.2.0",
-      "declared_license": "MIT",
-      "dev": false,
-      "optional": false,
-      "scope": "runtime",
-      "integrity": "sha512-F3asv42UuXchdzt+xXqfW1OGlVBe+mxa2mqI0pg5yAHZPvFmY3Y6drSf/GQ1A86WgWEN9Kzh/WrgKa6iGcHXLg==",
-      "resolved": "https://registry.npmjs.org/pend/-/pend-1.2.0.tgz",
-      "upstream_verification": {
-        "status": "verified_upstream_tarball",
-        "verifier": "scripts/verify-npm-notices.js@1",
-        "verified_at": "2026-11-24",
-        "tarball_sha256": "a12f279b25a9df710b52a9892bad00bdeeb862a9b5d1e4f4db77131129436d7f",
-        "package_json_license": "MIT",
-        "files": [
-          {
-            "upstream": "package/LICENSE",
-            "stored": "LICENSE.txt",
-            "sha256": "7e64acffcb0d20d33f5a86949ffd4a99ae045b10c7332a9c3a58635876c16880",
-            "bytes": 1082
-          }
-        ],
-        "note": "corpus updated (1 mismatch)"
-      },
-      "notice_license": "MIT",
-      "notice_file": "third-party/licenses/npm/pend/1.2.0/LICENSE.txt",
-      "notice_sha256": "7e64acffcb0d20d33f5a86949ffd4a99ae045b10c7332a9c3a58635876c16880",
-      "notice_source": "package/LICENSE"
     }
   ],
   "npm_verification": {
     "verifier": "scripts/verify-npm-notices.js@1",
-    "verified_at": "2026-11-24",
+    "verified_at": "2026-12-01",
     "method": "Exact tarball from package-lock resolved URL; sha512 integrity checked; LICENSE/COPYING/NOTICE extracted and hashed.",
     "package_count": 284,
     "verified_upstream_tarball": 248,
