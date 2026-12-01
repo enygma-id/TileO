@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { randomUUID, createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, readdirSync } from 'node:fs';
 import { copyFile, link, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { config } from './config.js';
@@ -114,6 +114,11 @@ export function registerElevationGroupRoutes(app: FastifyInstance, jobs: Jobs, d
     if (!group || group.deleting) throw new JobError('NOT_FOUND', 'Elevation group not found.');
     return group;
   };
+  const findSlot = (groupId: string, id: string) => {
+    const slot = uuid.test(id) ? groups.file(groupId, id) : undefined;
+    if (!slot) throw new JobError('NOT_FOUND', 'Upload slot not found.');
+    return slot;
+  };
   const jobFor = (group: GroupRow) => group.jobId ? jobs.get(group.jobId) : undefined;
 
   function layersOf(group: GroupRow, job: Job | undefined, status: Status) {
@@ -219,9 +224,10 @@ export function registerElevationGroupRoutes(app: FastifyInstance, jobs: Jobs, d
   });
   app.delete<{ Params: { groupId: string; fileId: string } }>('/api/elevation-groups/:groupId/files/:fileId', async req => {
     const group = findGroup(req.params.groupId);
-    if (activeUploads.get(group.id)?.has(req.params.fileId)) throw httpError(409, 'UPLOAD_ACTIVE', 'This file is still uploading.');
-    if (activePreps.has(`${group.id}/${req.params.fileId}`)) throw httpError(409, 'PREP_ACTIVE', 'This file is being prepared. Wait for it to finish.');
-    const file = groups.removeFile(group.id, req.params.fileId);
+    const { fileId } = findSlot(group.id, req.params.fileId);
+    if (activeUploads.get(group.id)?.has(fileId)) throw httpError(409, 'UPLOAD_ACTIVE', 'This file is still uploading.');
+    if (activePreps.has(`${group.id}/${fileId}`)) throw httpError(409, 'PREP_ACTIVE', 'This file is being prepared. Wait for it to finish.');
+    const file = groups.removeFile(group.id, fileId);
     await rm(groupSourcePath(group.id, file.fileId), { force: true }); await rm(groupRawPath(group.id, file.fileId), { force: true });
     await rm(sidecarDirectory(group.id, file.fileId), { recursive: true, force: true });
     return present(groups.get(group.id)!);
@@ -281,17 +287,18 @@ export function registerElevationGroupRoutes(app: FastifyInstance, jobs: Jobs, d
   app.put<{ Params: { groupId: string; fileId: string; name: string } }>('/api/elevation-groups/:groupId/files/:fileId/sidecars/:name', { bodyLimit: config.uploadBytes }, async req => {
     readOnly();
     const group = findGroup(req.params.groupId);
-    const slot = uuid.test(req.params.fileId) ? groups.file(group.id, req.params.fileId) : undefined;
-    if (!slot) throw new JobError('NOT_FOUND', 'Upload slot not found.');
+    const slot = findSlot(group.id, req.params.fileId);
     if (group.jobId) throw httpError(409, 'GROUP_FROZEN', 'This group has been published; its sources can no longer change.');
     if (activeUploads.get(group.id)?.has(slot.fileId)) throw httpError(409, 'UPLOAD_ACTIVE', `${slot.filename} is uploading; send its sidecars first.`);
-    const name = decodeURIComponent(req.params.name);
+    const name = req.params.name;
     sidecarFor(slot.filename, name);
     if (!(req.body instanceof Readable)) throw httpError(400, 'INVALID_INPUT', 'Send the sidecar as application/octet-stream.');
     const directory = sidecarDirectory(group.id, slot.fileId), temp = join(directory, `.${randomUUID()}`);
+    const target = resolve(directory, name);
+    if (!target.startsWith(resolve(directory) + sep)) throw httpError(400, 'INVALID_SIDECAR', 'The sidecar path is outside the upload slot.');
     await mkdir(directory, { recursive: true });
     await checkDisk(Number(req.headers['content-length'] ?? 0));
-    try { await pipeline(req.body, createWriteStream(temp, { flags: 'wx' })); await rename(temp, join(directory, name)); }
+    try { await pipeline(req.body, createWriteStream(temp, { flags: 'wx' })); await rename(temp, target); }
     finally { await rm(temp, { force: true }); }
     return { fileId: slot.fileId, sidecars: (await pendingSidecars(group.id, slot.fileId)).map(sidecar => sidecar.name) };
   });
@@ -299,9 +306,8 @@ export function registerElevationGroupRoutes(app: FastifyInstance, jobs: Jobs, d
   app.post<{ Params: { groupId: string; fileId: string } }>('/api/elevation-groups/:groupId/files/:fileId', { bodyLimit: config.uploadBytes }, async (req, reply) => {
     readOnly();
     const group = findGroup(req.params.groupId);
-    const fileId = req.params.fileId;
-    const slot = uuid.test(fileId) ? groups.file(group.id, fileId) : undefined;
-    if (!slot) throw new JobError('NOT_FOUND', 'Upload slot not found.');
+    const slot = findSlot(group.id, req.params.fileId);
+    const { fileId } = slot;
     if (group.jobId) throw httpError(409, 'GROUP_FROZEN', 'This group has been published; its sources can no longer change.');
     if (activeUploads.get(group.id)?.has(fileId)) throw httpError(409, 'UPLOAD_ACTIVE', `${slot.filename} is already uploading.`);
     if (!(req.body instanceof Readable)) throw httpError(400, 'INVALID_INPUT', 'Send the file as application/octet-stream.');
@@ -313,7 +319,7 @@ export function registerElevationGroupRoutes(app: FastifyInstance, jobs: Jobs, d
     groups.beginUpload(group.id, fileId);
     const release = claim(group.id, fileId);
     uploadCount++;
-    const staging = join(groupDirectory(group.id), 'staging', `${fileId}-${randomUUID()}`);
+    const staging = join(groupDirectory(group.id), 'staging', randomUUID());
     const staged = join(staging, 'source.tif');
     const controller = new AbortController();
     let size = 0, nextDiskCheck = 0, settled = false;
@@ -587,8 +593,8 @@ export function registerElevationGroupRoutes(app: FastifyInstance, jobs: Jobs, d
   app.post<{ Params: { groupId: string; fileId: string } }>('/api/elevation-groups/:groupId/files/:fileId/reset', async req => {
     readOnly();
     const group = findGroup(req.params.groupId);
-    const fileId = req.params.fileId, key = `${group.id}/${fileId}`;
-    if (!uuid.test(fileId)) throw new JobError('NOT_FOUND', 'Upload slot not found.');
+    const { fileId } = findSlot(group.id, req.params.fileId);
+    const key = `${group.id}/${fileId}`;
     if (activePreps.has(key) || activeUploads.get(group.id)?.has(fileId)) throw httpError(409, 'PREP_ACTIVE', 'This file is already being uploaded or prepared.');
     const raw = groupRawPath(group.id, fileId);
     if (!existsSync(raw)) throw httpError(409, 'NO_ORIGINAL', 'This file has not been prepared; it already is the original upload.');
@@ -616,8 +622,7 @@ export function registerElevationGroupRoutes(app: FastifyInstance, jobs: Jobs, d
   app.post<{ Params: { groupId: string; fileId: string } }>('/api/elevation-groups/:groupId/files/:fileId/prepare', async (req, reply) => {
     readOnly();
     const group = findGroup(req.params.groupId);
-    const fileId = req.params.fileId;
-    if (!uuid.test(fileId)) throw new JobError('NOT_FOUND', 'Upload slot not found.');
+    const { fileId } = findSlot(group.id, req.params.fileId);
     const request = parsePrepRequest(req.body);
     const key = `${group.id}/${fileId}`;
     if (activePreps.has(key) || activeUploads.get(group.id)?.has(fileId)) throw httpError(409, 'PREP_ACTIVE', 'This file is already being uploaded or prepared.');
@@ -632,7 +637,7 @@ export function registerElevationGroupRoutes(app: FastifyInstance, jobs: Jobs, d
     const previous = groups.beginPrepare(group.id, fileId);
     const controller = new AbortController();
     activePreps.set(key, controller); prepCount++;
-    const scratch = join(groupDirectory(group.id), 'prep', `${fileId}-${randomUUID()}`);
+    const scratch = join(groupDirectory(group.id), 'prep', randomUUID());
     const output = join(scratch, 'prepared.tif');
     const execution = { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(config.elevationPrepSeconds * 1000)]), timeoutMs: config.elevationPrepSeconds * 1000, log: join(scratch, 'prepare.log') };
     let settled = false;
@@ -765,7 +770,11 @@ export function registerElevationGroupRoutes(app: FastifyInstance, jobs: Jobs, d
     if (z < entry.minzoom || z > entry.maxzoom || !tileTouches(entry.bounds, z, x, y)) return reply.code(204).send();
     const cacheDir = join(groupDirectory(group.id), 'preview', `tiles-${entry.version}`, String(z), String(x)), cached = join(cacheDir, `${y}.png`);
     const send = (data: Buffer | null) => data ? reply.type('image/png').header('Cache-Control', 'private, max-age=300').send(data) : reply.code(204).send();
-    if (existsSync(cached)) return send(await readFile(cached));
+    const existing = await readFile(cached).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (existing) return send(existing);
     if (existsSync(`${cached}.empty`)) return reply.code(204).send();
     const release = await tileSlot();
     const scratch = join(config.data, 'scratch', `preview-${randomUUID()}`);
@@ -773,7 +782,11 @@ export function registerElevationGroupRoutes(app: FastifyInstance, jobs: Jobs, d
       await mkdir(scratch, { recursive: true });
       const png = await vrtTerrainTile(entry.vrt, z, x, y, { scale: entry.scale, offset: entry.offset, factor: entry.factor, fill: 0 }, scratch, { timeoutMs: 30000, log: join(scratch, 'tile.log') });
       await mkdir(cacheDir, { recursive: true });
-      if (png) await writeFile(cached, png); else await writeFile(`${cached}.empty`, '');
+      if (png) {
+        const temporary = join(cacheDir, `.${randomUUID()}.png`);
+        try { await writeFile(temporary, png, { flag: 'wx' }); await rename(temporary, cached); }
+        finally { await rm(temporary, { force: true }); }
+      } else await writeFile(`${cached}.empty`, '');
       return send(png);
     } finally { release(); await rm(scratch, { recursive: true, force: true }); }
   });
