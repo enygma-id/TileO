@@ -333,6 +333,51 @@ export async function s3Fetch(access: ResolvedS3Access, bucket: string, key: str
   return response;
 }
 
+/** Validates a list prefix against the connection's bucket and prefix allow-lists. */
+export function validateS3Prefix(connection: S3Connection, bucket: string, prefix: string) {
+  if (!connection.allowedBuckets.includes(bucket)) throw new JobError('STORAGE_ACCESS_DENIED', 'This bucket is not allowed by the selected connection.');
+  if (prefix.length > 1024 || prefix.startsWith('/') || /[\x00-\x1f\x7f]/.test(prefix) || prefix.split('/').includes('..')) throw new JobError('INVALID_STORAGE_KEY', 'Invalid S3 prefix.');
+  if (connection.allowedPrefixes.length && !connection.allowedPrefixes.some(allowed => prefix.startsWith(allowed))) throw new JobError('STORAGE_ACCESS_DENIED', 'This prefix is outside the allowed prefixes.');
+}
+
+const xmlText = (value: string) => value.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (_match, entity: string) => {
+  const named: Record<string, string> = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' };
+  if (named[entity.toLowerCase()]) return named[entity.toLowerCase()]!;
+  const code = entity[1]?.toLowerCase() === 'x' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
+  return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+});
+const xmlTag = (block: string, tag: string) => { const match = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(block); return match ? xmlText(match[1]!) : undefined; };
+
+/** One page of ListObjectsV2 under a prefix (S3, MinIO and other S3-compatible stores). */
+export async function s3List(access: ResolvedS3Access, bucket: string, prefix: string, options: { continuationToken?: string; maxKeys?: number; signal?: AbortSignal } = {}) {
+  const connection = access.connection;
+  validateS3Prefix(connection, bucket, prefix);
+  const url = requestUrl(connection, bucket, '');
+  url.searchParams.set('list-type', '2');
+  if (prefix) url.searchParams.set('prefix', prefix);
+  url.searchParams.set('max-keys', String(options.maxKeys ?? 1000));
+  if (options.continuationToken) url.searchParams.set('continuation-token', options.continuationToken);
+  let response: Response | undefined;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    response = await fetch(url, { method: 'GET', headers: signedHeaders(connection, 'GET', url, {}, access.credentials), signal: options.signal, redirect: 'error' });
+    if (![429, 500, 502, 503, 504].includes(response.status) || attempt === 2) break;
+    await response.body?.cancel();
+    await new Promise(resolve => setTimeout(resolve, 250 * 2 ** attempt));
+  }
+  if (!response?.ok) {
+    await response?.body?.cancel();
+    const code = response?.status === 404 ? 'STORAGE_BUCKET_NOT_FOUND' : [401, 403].includes(response?.status ?? 0) ? 'STORAGE_ACCESS_DENIED' : 'STORAGE_REQUEST_FAILED';
+    throw new JobError(code, `S3 list failed${response ? ` (${response.status})` : ''}.`);
+  }
+  const text = await response.text();
+  if (text.length > 16 * 1024 ** 2) throw new JobError('STORAGE_REQUEST_FAILED', 'The S3 listing response is too large.');
+  const objects = [...text.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)].map(match => ({
+    key: xmlTag(match[1]!, 'Key') ?? '', size: Number(xmlTag(match[1]!, 'Size') ?? 0), etag: (xmlTag(match[1]!, 'ETag') ?? '').replaceAll('"', ''), lastModified: xmlTag(match[1]!, 'LastModified') ?? null,
+  })).filter(object => object.key);
+  const truncated = xmlTag(text, 'IsTruncated') === 'true';
+  return { objects, next: truncated ? xmlTag(text, 'NextContinuationToken') ?? null : null };
+}
+
 export async function inspectS3Object(input: { connectionId?: string; credentialId?: string; credentialTarget?: ByocTarget; ownerHash?: string; bucket: string; key: string; versionId?: string; readMode?: 'auto' | 'remote' | 'stage' }, loadSealed?: SealedCredentialLoader, signal?: AbortSignal): Promise<S3Inspection> {
   const access = await resolveS3Access({ ...(input.connectionId ? { connectionId: input.connectionId } : {}), ...(input.credentialId ? { credentialId: input.credentialId } : {}), ...(input.credentialTarget ? { credentialTarget: input.credentialTarget } : {}), ...(input.ownerHash ? { ownerHash: input.ownerHash } : {}) }, loadSealed);
   const connection = access.connection;

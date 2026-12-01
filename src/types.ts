@@ -1,3 +1,5 @@
+import { parseEncoding, type EncodedOptions } from './encoded-options.js';
+
 export class JobError extends Error {
   constructor(public code: string, message: string) { super(message); }
 }
@@ -20,15 +22,22 @@ export type UrlInputSource = {
 };
 export type InputSource = LocalInputSource | S3InputSource | UrlInputSource;
 export interface Options {
-  pipeline?: 'elevation' | 'scientific'; rasterPurpose?: 'imagery' | 'elevation' | 'scientific'; elevationOutput?: 'cog' | 'terrain-rgb' | 'terrarium'; elevationKind?: 'dem' | 'dsm' | 'dtm';
+  pipeline?: 'elevation' | 'scientific' | 'elevation-group';
+  /** Server-assigned for elevation-group publish jobs; never accepted from clients. */
+  elevationGroupId?: string; rasterPurpose?: 'imagery' | 'elevation' | 'scientific'; elevationOutput?: 'cog' | 'terrain-rgb' | 'terrarium'; elevationKind?: 'dem' | 'dsm' | 'dtm';
   elevationUnit?: 'unknown' | 'm' | 'ft'; heightReference?: 'unknown' | 'ellipsoid' | 'orthometric';
   terrainNoDataHeight?: number; exportPmtiles?: boolean;
+  /** Server-assigned: terrain tiles built directly from a published elevation-group COG (no COG rewrite). */
+  groupLayer?: { groupId: string; kind: 'dem' | 'dsm' | 'dtm'; name: string };
   minZoom: number; maxZoom: number; tileFormat: 'webp' | 'png' | 'jpeg'; quality: number;
   sourceCrs: string | null; layer: string | null; vectorPreset: 'preserve' | 'density';
   vectorEngine: 'auto' | 'tippecanoe' | 'gdal';
   includeProperties: string[] | null; maxTileBytes: number | null; maxTileFeatures: number | null;
   latitude?: number; longitude?: number; height?: number; heading?: number; pitch?: number; roll?: number;
   anchor?: 'origin' | 'base' | 'center'; scale?: number; exportB3dm?: boolean;
+  model3dArchive?: true;
+  scientificOutput?: 'encoded-tiles';
+  encoding?: EncodedOptions;
 }
 export function parseOptions(input: unknown, model3d = false): Options {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new JobError('INVALID_OPTIONS', 'Options must be an object.');
@@ -55,6 +64,16 @@ export function parseOptions(input: unknown, model3d = false): Options {
     return { ...common, pipeline: 'elevation', rasterPurpose: 'elevation', elevationOutput, elevationKind, elevationUnit, heightReference, terrainNoDataHeight: terrainNoDataHeight as number | undefined, tileFormat: 'png' };
   }
   if (!model3d && value.pipeline === 'scientific') {
+    if (value.scientificOutput === 'encoded-tiles') {
+      const allowed = ['pipeline', 'rasterPurpose', 'scientificOutput', 'profile', 'preset', 'bands', 'unscale', 'unit', 'parameters', 'minZoom', 'maxZoom', 'exportPmtiles'];
+      for (const key of Object.keys(value)) if (!allowed.includes(key)) throw new JobError('INVALID_OPTIONS', `Unknown encoded raster option: ${key}`);
+      if (value.rasterPurpose !== undefined && value.rasterPurpose !== 'scientific') throw new JobError('INVALID_OPTIONS', 'Encoded jobs require rasterPurpose=scientific.');
+      for (const key of ['minZoom', 'maxZoom']) {
+        if (value[key] !== undefined && !Number.isInteger(value[key])) throw new JobError('INVALID_OPTIONS', `${key} must be an integer.`);
+      }
+      const common = parseOptions({ minZoom: value.minZoom, maxZoom: value.maxZoom, exportPmtiles: value.exportPmtiles });
+      return { ...common, pipeline: 'scientific', rasterPurpose: 'scientific', scientificOutput: 'encoded-tiles', encoding: parseEncoding(value), tileFormat: 'png' };
+    }
     const allowed = ['pipeline', 'rasterPurpose', 'sourceCrs'];
     for (const key of Object.keys(value)) if (!allowed.includes(key)) throw new JobError('INVALID_OPTIONS', `Unknown scientific-raster option: ${key}`);
     if (value.rasterPurpose !== undefined && value.rasterPurpose !== 'scientific') throw new JobError('INVALID_OPTIONS', 'Scientific jobs require rasterPurpose=scientific.');
@@ -117,6 +136,7 @@ export function parseOptions(input: unknown, model3d = false): Options {
 }
 export interface Job {
   id: string; filename: string; input: string; sha256: string; size: number; options: Options;
+  projectName?: string;
   source?: InputSource;
   status: Status; stage: string; progress: number; cancel: number; attempt: number;
   created: string; updated: string; started: string | null; error: string | null; code: string | null;

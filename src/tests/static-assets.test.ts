@@ -43,7 +43,7 @@ test('local module scripts and fonts load with a different configured public ori
       const path = line.match(/^  (\/[^:]+):$/); if (path) operationPath = path[1]!;
       const method = line.match(/^    (get|post|delete|put|patch):$/); if (method) operations.push(`${method[1]!.toUpperCase()} ${operationPath}`);
     }
-    assert.equal(operations.length, 38);
+    assert.equal(operations.length, 58);
     for (const operation of operations) {
       const separator = operation.indexOf(' ');
       assert.ok(playground.includes(`'${operation.slice(0, separator)}', '${operation.slice(separator + 1)}'`), `${operation} missing from playground`);
