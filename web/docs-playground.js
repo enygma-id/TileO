@@ -45,6 +45,26 @@ import { iconSvg } from './icons.js';
     ['Quick Open', 'POST', '/api/quick/tiff', 'Open a GeoTIFF for streaming preview', [p('filename', 'query', 'image.tif'), combo('mode', 'query', 'auto', false, ['auto', 'imagery', 'scientific', 'dem', 'dsm', 'dtm'])], 'file'],
     ['Quick Open', 'GET', '/api/quick/{id}/file', 'Stream the original Quick Open TIFF', [p('id', 'path', 'Preview ID', true), combo('Range', 'header', 'bytes=0-65535', false, ['bytes=0-65535', 'bytes=0-16383'])]],
     ['Quick Open', 'DELETE', '/api/quick/{id}', 'Release a Quick Open preview', [p('id', 'path', 'Preview ID', true)]],
+    ['Elevation groups', 'POST', '/api/elevation-groups', 'Create a draft group with upload slots', [], 'json', '{\n  "name": "Alun-alun Kidul",\n  "files": ["dtm-west.tif", "dtm-east.tif", "dsm.tif"]\n}'],
+    ['Elevation groups', 'GET', '/api/elevation-groups', 'List elevation groups', [num('page', 'query', '1', false, 1), num('pageSize', 'query', '20', false, 1, 100)]],
+    ['Elevation groups', 'GET', '/api/elevation-groups/{groupId}', 'Get group detail, layers and links', [p('groupId', 'path', 'Group UUID', true)]],
+    ['Elevation groups', 'DELETE', '/api/elevation-groups/{groupId}', 'Delete a group with its sources, job and outputs', [p('groupId', 'path', 'Group UUID', true)]],
+    ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/files', 'Add upload slots to a draft', [p('groupId', 'path', 'Group UUID', true)], 'json', '{\n  "files": ["dem.tif"]\n}'],
+    ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/files/{fileId}', 'Upload one GeoTIFF into its slot', [p('groupId', 'path', 'Group UUID', true), p('fileId', 'path', 'File slot UUID', true)], 'file'],
+    ['Elevation groups', 'DELETE', '/api/elevation-groups/{groupId}/files/{fileId}', 'Remove a slot from a draft', [p('groupId', 'path', 'Group UUID', true), p('fileId', 'path', 'File slot UUID', true)]],
+    ['Elevation groups', 'PUT', '/api/elevation-groups/{groupId}/files/{fileId}/sidecars/{name}', 'Send a .tfw / .prj / .aux.xml / .msk sidecar for a slot', [p('groupId', 'path', 'Group UUID', true), p('fileId', 'path', 'File slot UUID', true), p('name', 'path', 'dem.tfw', true)], 'file'],
+    ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/archive', 'Import a ZIP of GeoTIFFs with sidecars', [p('groupId', 'path', 'Group UUID', true), p('filename', 'query', 'tiles.zip')], 'file'],
+    ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/import/s3', 'List or import GeoTIFFs under an S3 / MinIO prefix', [p('groupId', 'path', 'Group UUID', true)], 'json', '{\n  "connectionId": "minio",\n  "bucket": "dem",\n  "prefix": "demnas/jawa/",\n  "dryRun": true\n}'],
+    ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/files/{fileId}/prepare', 'Prepare a source: assign or normalise CRS, NoData, band, resample', [p('groupId', 'path', 'Group UUID', true), p('fileId', 'path', 'File slot UUID', true)], 'json', '{\n  "assignCrs": "EPSG:9470+3855"\n}'],
+    ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/files/{fileId}/reset', 'Restore the original upload of a prepared file', [p('groupId', 'path', 'Group UUID', true), p('fileId', 'path', 'File slot UUID', true)]],
+    ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/revise', 'Revise (new draft) or reprocess a published group', [p('groupId', 'path', 'Group UUID', true)], 'json', '{\n  "publish": false\n}'],
+    ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/plan', 'Validate a manifest without publishing', [p('groupId', 'path', 'Group UUID', true)], 'json', '{\n  \"layers\": {\n    \"dtm\": {\"fileIds\": [\"<west-file-id>\", \"<east-file-id>\"], \"unit\": \"m\", \"heightReference\": \"orthometric\", \"verticalDatum\": \"EGM2008 geoid\"}\n  }\n}'],
+    ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/preview', 'Build a draft preview (block COGs + VRT)', [p('groupId', 'path', 'Group UUID', true)], 'json', '{\n  "layers": {\n    "dtm": {"fileIds": ["<file-id>", "<file-id>"]}\n  },\n  "resampling": "average"\n}'],
+    ['Elevation groups', 'GET', '/api/elevation-groups/{groupId}/preview/{kind}/{version}/{z}/{x}/{y}', 'Terrain-RGB tile of a draft preview', [p('groupId', 'path', 'Group UUID', true), p('kind', 'path', '', true, ['dtm', 'dsm', 'dem']), p('version', 'path', 'Preview version', true), ...tile()]],
+    ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/publish', 'Freeze the manifest and publish one COG per kind', [p('groupId', 'path', 'Group UUID', true)], 'json', '{\n  \"layers\": {\n    \"dtm\": {\"fileIds\": [\"<west-file-id>\", \"<east-file-id>\"], \"unit\": \"m\", \"heightReference\": \"orthometric\", \"verticalDatum\": \"EGM2008 geoid\"}\n  }\n}'],
+    ['Elevation groups', 'GET', '/api/elevation-groups/{groupId}/layers/{kind}/subset', 'Numeric GeoTIFF subset by WGS84 BBOX', [p('groupId', 'path', 'Group UUID', true), p('kind', 'path', '', true, ['dtm', 'dsm', 'dem']), p('bbox', 'query', '106.80,-6.25,106.90,-6.15', true), num('width', 'query', '1024', true, 1, 4096), num('height', 'query', '1024', true, 1, 4096)]],
+    ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/layers/{kind}/tiles', 'Build Terrain-RGB / Terrarium tiles from a layer', [p('groupId', 'path', 'Group UUID', true), p('kind', 'path', '', true, ['dtm', 'dsm', 'dem'])], 'json', '{\n  "output": "terrain-rgb",\n  "minZoom": 8,\n  "maxZoom": 15,\n  "terrainNoDataHeight": 0,\n  "exportPmtiles": true\n}'],
+    ['Elevation groups', 'GET', '/api/elevation-groups/{groupId}/layers/{kind}/cog', 'Read a published mosaic COG', [p('groupId', 'path', 'Group UUID', true), p('kind', 'path', '', true, ['dtm', 'dsm', 'dem']), combo('Range', 'header', 'bytes=0-16383', false, ['bytes=0-16383', 'bytes=0-65535'])]],
   ].map(([group, method, path, summary, parameters = [], body = 'none', example = '']) => ({ group, method, path, summary, parameters, body, example }));
 
   const byId = id => document.getElementById(id);
@@ -73,6 +93,7 @@ import { iconSvg } from './icons.js';
     'Source previews': 'eye',
     'Map tiles and services': 'map',
     'Quick Open': 'folder-open',
+    'Elevation groups': 'mountain',
   };
   for (const group of [...new Set(endpoints.map(endpoint => endpoint.group))]) {
     const section = document.createElement('details'); section.className = 'endpoint-group';

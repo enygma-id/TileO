@@ -14,6 +14,7 @@ import { glbJsonSizeError } from '../glb-limits.js';
 import { iconElement } from './icons.js';
 import { fitBoundsZoom, landingSampleBounds, landingSampleData, landingSampleText, type LandingSample } from './landing-sample.js';
 import { propertiesHtml } from './popup.js';
+import { initElevationGroups } from './elevation-group.js';
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const field = (id: string) => element<HTMLInputElement>(id).value;
 let uploading: XMLHttpRequest | undefined;
@@ -1669,7 +1670,7 @@ async function showVisualCompare(job: Job) {
             const georef = await (await api(`/api/jobs/${job.id}/source-georef`, { signal: lifetime.signal })).json();
             if (lifetime.signal.aborted) return;
             const { showOriginalTiff } = await import('./cog.js');
-            const cleanupTiff = await showOriginalTiff(sourceMap, gl, { url: `/api/jobs/${job.id}/source`, protocol: `tileo-compare-tiff-${job.id}`, georef, bounds: sourceBounds });
+            const cleanupTiff = await showOriginalTiff(sourceMap, gl, { url: `/api/jobs/${job.id}/source`, protocol: `tileo-compare-tiff-${job.id}`, georef, bounds: sourceBounds, tilt: false });
             if (lifetime.signal.aborted) { cleanupTiff(); return; }
             lifetime.signal.addEventListener('abort', cleanupTiff, { once: true });
             addSourceOutline(sourceMap, job);
@@ -1710,7 +1711,7 @@ function getJobDownloadOptions(job: Job): DownloadOption[] {
 function renderJobs(jobs?: Job[]) {
   if (jobs) {
     const serialized = JSON.stringify(jobs);
-    if (serialized !== lastJobs) { lastJobs = serialized; allJobs = jobs; }
+    if (serialized !== lastJobs) { lastJobs = serialized; allJobs = jobs.filter(job => job.options.pipeline !== 'elevation-group'); }
   }
   const query = element<HTMLInputElement>('job-search').value.trim().toLowerCase();
   const filtered = allJobs.filter(job => !query || [job.filename, job.status, job.stage, job.code, job.error].some(value => value?.toLowerCase().includes(query)));
@@ -3177,7 +3178,7 @@ async function addStandardJobMapLayer(job: Job) {
   updateJobMapLayerStatus(jobMapLayers.size === 1);
 }
 
-async function preview(job: Job) {
+async function preview(job: Job, cogUrl?: string, tilesUrl?: string) {
   if (!job.metadata) return;
   if (!['elevation', 'scientific', 'model3d', 'encoded-raster'].includes(String(job.metadata.kind))) {
     const queued = jobMapLayerQueue.then(() => addStandardJobMapLayer(job));
@@ -3234,17 +3235,22 @@ async function preview(job: Job) {
     previewMap.once('load', async () => {
       if (map !== previewMap) return;
       if (terrain) {
-        previewMap.addSource('elevation', { type: 'raster-dem', tiles: [`${location.origin}/api/jobs/${job.id}/tiles/{z}/{x}/{y}`], tileSize: 256, encoding: job.options.elevationOutput === 'terrarium' ? 'terrarium' : 'mapbox', minzoom: job.options.minZoom, maxzoom: job.options.maxZoom, ...(bounds ? { bounds } : {}) });
+        previewMap.addSource('elevation', { type: 'raster-dem', tiles: [tilesUrl ? `${location.origin}${tilesUrl}` : `${location.origin}/api/jobs/${job.id}/tiles/{z}/{x}/{y}`], tileSize: 256, encoding: job.options.elevationOutput === 'terrarium' ? 'terrarium' : 'mapbox', minzoom: job.options.minZoom, maxzoom: job.options.maxZoom, ...(bounds ? { bounds } : {}) });
         previewMap.setTerrain({ source: 'elevation', exaggeration: 1 });
         previewMap.addLayer({ id: 'elevation-hillshade', type: 'hillshade', source: 'elevation' });
+        try {
+          const stats = (job.metadata?.sourceStatistics ?? {}) as Record<string, string>, factor = job.options.elevationUnit === 'ft' ? 0.3048 : 1, cog = job.metadata?.cog as { scale?: number; offset?: number } | undefined;
+          const lo = (Number(stats.STATISTICS_MINIMUM) * (cog?.scale ?? 1) + (cog?.offset ?? 0)) * factor, hi = (Number(stats.STATISTICS_MAXIMUM) * (cog?.scale ?? 1) + (cog?.offset ?? 0)) * factor;
+          if (Number.isFinite(lo) && Number.isFinite(hi)) { const { elevationLegend } = await import('./cog.js'); if (map === previewMap) previewMap.addControl(elevationLegend({ kind: job.options.elevationKind ?? 'dem', unit: 'm', minimum: Math.min(lo, hi), maximum: Math.max(lo, hi), terrain: true, heightReference: job.options.heightReference }), 'bottom-right'); }
+        } catch { /* legend is optional */ }
       } else {
-        try { const { showCog } = await import('./cog.js'); if (map === previewMap) await showCog(previewMap, maplibregl, job); }
+        try { const { showCog } = await import('./cog.js'); if (map === previewMap) await showCog(previewMap, maplibregl, job, false, cogUrl); }
         catch (error) { if (map === previewMap) notice(`COG preview: ${String(error)}`); }
       }
     });
     previewMap.on('error', event => notice(`${job.metadata?.kind === 'scientific' ? 'Scientific raster' : 'Elevation'} preview: ${event.error?.message ?? 'Tile could not be loaded.'}`));
     showLoadedBadge(job.filename, job.metadata?.kind === 'scientific' ? 'Scientific COG · numeric values preserved' : `${terrain ? job.options.elevationOutput === 'terrarium' ? 'Terrarium' : 'Terrain-RGB' : 'COG elevation'} · ${job.options.elevationKind?.toUpperCase()} · ${job.options.heightReference}`, bounds ?? null, undefined, true);
-    notice(terrain ? `Missing terrain pixels use the chosen display height (${job.options.terrainNoDataHeight} m). Vertical heights have not been converted between datums.` : job.metadata?.kind === 'scientific' ? 'Scientific COG colors show the source range. NoData is transparent; pixels are loaded on demand with HTTP Range.' : 'COG elevation colors show source heights. NoData is transparent; pixels are loaded on demand with HTTP Range.');
+    notice(terrain ? `Missing terrain pixels use the chosen display height (${job.options.terrainNoDataHeight} m). Vertical heights have not been converted between datums.` : job.metadata?.kind === 'scientific' ? 'Scientific COG colors show the source range. NoData is transparent; pixels are loaded on demand with HTTP Range.' : 'COG elevation preview: colors and 3D relief show source heights (tilt the map to see them). NoData is transparent and only the visible area is loaded on demand.');
     return;
   }
 
@@ -3354,6 +3360,7 @@ window.addEventListener('resize', () => map?.resize());
 
 updateDatasetFormState();
 void initMap();
+initElevationGroups({ api, notice, getMap: () => map, readOnly: () => productionReadOnly, previewCog: (job, url) => preview(job as unknown as Job, url), previewTiles: (job, url) => preview(job as unknown as Job, undefined, url), previewJob: async id => { const job = await (await api(`/api/jobs/${id}`)).json() as Job; await preview(job); } });
 await refresh(); setInterval(() => void refresh(), 2500);
 
 

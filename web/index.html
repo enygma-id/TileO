@@ -41,6 +41,30 @@
               <button id="source-upload-tab" class="source-tab active" type="button" role="tab" aria-selected="true"><svg class="icon icon-fw" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12" /> <path d="m17 8-5-5-5 5" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /></svg> Upload file</button>
               <button id="source-s3-tab" class="source-tab" type="button" role="tab" aria-selected="false"><svg class="icon icon-fw" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /> <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg> Remote URL</button>
             </div>
+            <label id="eg-toggle-row" class="eg-toggle" for="eg-toggle">
+              <input id="eg-toggle" type="checkbox" role="switch" aria-describedby="eg-toggle-hint">
+              <span class="eg-switch" aria-hidden="true"></span>
+              <span class="eg-toggle-text"><strong>Elevation group</strong><small id="eg-toggle-hint">Combine several DEM / DSM / DTM tiles of one area into one mosaic</small></span>
+            </label>
+            <div id="eg-create" class="eg-create" hidden>
+              <p class="hint">Each GeoTIFF is checked on upload. Problems such as a missing CRS can be fixed here before publishing. Published groups appear under <strong>Elevation groups</strong>.</p>
+              <div id="eg-start">
+                <label for="eg-name">Group name</label><input id="eg-name" type="text" maxlength="100" autocomplete="off" placeholder="For example: DEMNAS Banten">
+                <label id="eg-drop" class="file-picker eg-drop" for="eg-files">
+                  <span class="file-icon"><svg class="icon icon-fw" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 3 4 8 5-5 5 15H2L8 3z" /></svg></span>
+                  <strong>Choose GeoTIFF tiles or a ZIP</strong>
+                  <span>Select or drop .tif / .tiff files, whole folders or .zip archives.<br>Sidecars (.tfw, .prj, .aux.xml, .msk) are applied automatically.</span>
+                  <input id="eg-files" type="file" accept=".tif,.tiff,.tfw,.tifw,.tiffw,.wld,.prj,.xml,.msk,.ovr,.zip" multiple>
+                </label>
+                <div class="eg-start-actions">
+                  <button id="eg-folder-button" class="secondary eg-btn" type="button">Choose folder…</button>
+                  <button id="eg-s3-button" class="secondary eg-btn" type="button">Import from S3 / MinIO…</button>
+                  <input id="eg-folder" type="file" webkitdirectory multiple hidden>
+                </div>
+                <div id="eg-s3" hidden></div>
+              </div>
+              <div id="eg-composer" class="eg-composer" hidden></div>
+            </div>
             <div id="s3-source-panel" class="s3-source-panel" hidden>
               <div class="group-header"><strong>Choose how to access your object</strong><span class="group-badge">Remote storage</span></div>
               <div id="remote-access-tabs" class="remote-access-tabs" role="group" aria-label="Remote access method">
@@ -238,6 +262,12 @@
             <button id="submit" class="primary" type="submit">Create tile job <svg class="icon" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <path d="m10 8 4 4-4 4" /></svg></button>
             <div id="upload-status" hidden><label for="upload-progress">Uploading <span id="upload-percent">0%</span></label><progress id="upload-progress" max="100" value="0"></progress><button id="abort-upload" class="secondary" type="button">Cancel upload</button></div>
           </form>
+        </section>
+        <section id="elevation-groups-panel" class="panel elevation-groups" aria-labelledby="eg-title">
+          <div class="panel-title"><h2 id="eg-title">Elevation groups</h2><span id="eg-count" class="step">0</span></div>
+          <p class="hint">Your mosaics of several DEM / DSM / DTM tiles. To make one, switch on <strong>Elevation group</strong> under <strong>Create tiles → Upload file</strong>.</p>
+          <button id="eg-new" class="secondary eg-new" type="button">New elevation group</button>
+          <div id="eg-list" aria-live="polite"></div>
         </section>
         <section class="panel">
           <div class="panel-title"><h2>Processed jobs</h2><span id="job-count" class="step">0</span></div>

@@ -8,6 +8,7 @@ export class Jobs {
   constructor(path?: string) {
     if (!path) initializeData();
     this.db = new Database(path ?? join(config.data, 'jobs.sqlite'));
+    this.db.function('job_search_fold', { deterministic: true }, (value: string | null) => (value ?? '').toLowerCase());
     this.db.pragma('journal_mode = WAL'); this.db.pragma('synchronous = FULL'); this.db.pragma('busy_timeout = 5000');
     this.db.exec(`CREATE TABLE IF NOT EXISTS jobs (
       id TEXT PRIMARY KEY, filename TEXT NOT NULL, input TEXT NOT NULL, sha256 TEXT NOT NULL,
@@ -44,6 +45,28 @@ export class Jobs {
   }
   get(id: string) { return this.decode(this.db.prepare('SELECT * FROM jobs WHERE id=?').get(id)); }
   list() { return this.db.prepare('SELECT * FROM jobs ORDER BY created DESC LIMIT 100').all().map(row => this.decode(row)!); }
+  listPage({ limit, offset, q, status, pipeline, groupId }: {
+    limit: number; offset: number; q?: string; status?: string; pipeline?: string; groupId?: string;
+  }) {
+    const conditions: string[] = [], values: string[] = [];
+    if (q) {
+      const fields = ['id', 'filename', 'status', 'stage', 'code', 'error'];
+      conditions.push(`(${fields.map(field => `instr(job_search_fold(${field}), ?) > 0`).join(' OR ')})`);
+      values.push(...fields.map(() => q.toLowerCase()));
+    }
+    if (status) { conditions.push('status = ?'); values.push(status); }
+    if (pipeline) { conditions.push("json_extract(options, '$.pipeline') = ?"); values.push(pipeline); }
+    if (groupId) {
+      conditions.push("(json_extract(options, '$.elevationGroupId') = ? OR id IN (SELECT job_id FROM elevation_group_outputs WHERE group_id = ?))");
+      values.push(groupId, groupId);
+    }
+    const where = conditions.length ? ` WHERE ${conditions.join(' AND ')}` : '';
+    return this.db.transaction(() => {
+      const { total } = this.db.prepare(`SELECT count(*) AS total FROM jobs${where}`).get(...values) as { total: number };
+      const rows = this.db.prepare(`SELECT * FROM jobs${where} ORDER BY created DESC, id DESC LIMIT ? OFFSET ?`).all(...values, limit, offset);
+      return { total, jobs: rows.map(row => this.decode(row)!) };
+    })();
+  }
   enqueue(j: { id: string; filename: string; input: string; sha256: string; size: number; options: Options; source?: InputSource }) {
     this.db.transaction(() => {
       const count = this.db.prepare("SELECT count(*) AS n FROM jobs WHERE status IN ('QUEUED','RUNNING')").get() as { n: number };

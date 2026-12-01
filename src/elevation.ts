@@ -1,4 +1,4 @@
-import { mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, link, mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -72,6 +72,36 @@ function validateTerrainPng(png: Buffer) {
   for (let y = 0; y < tileSize; y++) if (rows[y * (1 + tileSize * 3)] !== 0) throw new JobError('INVALID_TERRAIN', 'Terrain PNG uses an unexpected row filter.');
 }
 
+type GdalInfo = Record<string, any>;
+function sameCrs(a: GdalInfo, b: GdalInfo) {
+  const wa = a.coordinateSystem?.wkt, wb = b.coordinateSystem?.wkt;
+  if (wa === wb) return true;
+  const ida = a.stac?.['proj:epsg'], idb = b.stac?.['proj:epsg'];
+  if (ida != null && ida === idb) return true;
+  const ja = a.coordinateSystem?.projjson, jb = b.coordinateSystem?.projjson;
+  if (ja && jb && JSON.stringify(ja.id ?? ja.name) === JSON.stringify(jb.id ?? jb.name)) return true;
+  return false;
+}
+const near = (x: number[] | undefined, y: number[] | undefined) => !!x && !!y && x.length === y.length && x.every((v, i) => Math.abs(v - y[i]!) <= 1e-9 * Math.max(1, Math.abs(v)));
+const sameNoData = (x: unknown, y: unknown) => String(x) === String(y) || (x == null && y == null) || (Number.isNaN(Number(x)) && Number.isNaN(Number(y)) && x != null && y != null);
+function cogFailures(source: GdalInfo, result: GdalInfo, sourceCrsOverride: boolean) {
+  const a = source.bands[0], b = result.bands?.[0], f: string[] = [];
+  if (result.metadata?.IMAGE_STRUCTURE?.LAYOUT !== 'COG') f.push('layout is not COG');
+  if (result.driverShortName !== 'GTiff') f.push('driver is not GTiff');
+  if (result.bands?.length !== 1 || !b) { f.push('band count'); return f; }
+  if (b.type !== a.type) f.push(`data type ${a.type} -> ${b.type}`);
+  if (b.checksum !== a.checksum) f.push('band checksum');
+  if (JSON.stringify(result.size) !== JSON.stringify(source.size)) f.push('raster size');
+  if (!near(result.geoTransform, source.geoTransform)) f.push('geotransform');
+  if (!sameNoData(b.noDataValue, a.noDataValue)) f.push(`nodata ${a.noDataValue} -> ${b.noDataValue}`);
+  if ((b.scale ?? 1) !== (a.scale ?? 1)) f.push('scale');
+  if ((b.offset ?? 0) !== (a.offset ?? 0)) f.push('offset');
+  if ((b.unit ?? '') !== (a.unit ?? '')) f.push('unit');
+  if (!sourceCrsOverride && !sameCrs(source, result)) f.push('CRS');
+  if (Math.max(...result.size) > 512 && !b.overviews?.length) f.push('missing overviews');
+  return f;
+}
+
 export async function buildElevation(input: string, output: string, options: Options, execution: RunOptions, progress: (stage: string, percent: number) => void) {
   const info = await inspect(input, options, execution);
   if (options.pipeline !== 'elevation' || !info.elevationCandidate) throw new JobError('UNSUPPORTED_ELEVATION', 'Select the elevation pipeline for a single-band GeoTIFF.');
@@ -113,7 +143,7 @@ export async function buildElevation(input: string, output: string, options: Opt
   progress('Elevation: validating COG and source values', 45);
   const result = JSON.parse(await run('gdalinfo', ['-json', '-checksum', cog], { ...work, capture: true }));
   const a = source.bands[0], b = result.bands?.[0];
-  if (result.metadata?.IMAGE_STRUCTURE?.LAYOUT !== 'COG' || result.driverShortName !== 'GTiff' || result.bands?.length !== 1 || !b || b.type !== a.type || b.checksum !== a.checksum || JSON.stringify(result.size) !== JSON.stringify(source.size) || JSON.stringify(result.geoTransform) !== JSON.stringify(source.geoTransform) || String(b.noDataValue) !== String(a.noDataValue) || (b.scale ?? 1) !== (a.scale ?? 1) || (b.offset ?? 0) !== (a.offset ?? 0) || (b.unit ?? '') !== (a.unit ?? '') || (!options.sourceCrs && result.coordinateSystem?.wkt !== source.coordinateSystem?.wkt) || (Math.max(...result.size) > 512 && !b.overviews?.length)) throw new JobError('INVALID_COG', 'COG layout, georeference, elevation values or metadata did not pass validation.');
+  { const failures = cogFailures(source, result, !!options.sourceCrs); if (failures.length) throw new JobError('INVALID_COG', `COG layout, georeference, elevation values or metadata did not pass validation (${failures.join(', ')}).`); }
   const sourceHash = await exactRasterHash(input, join(output, 'source-pixels.bin'), work);
   const cogHash = await exactRasterHash(cog, join(output, 'cog-pixels.bin'), work);
   if (sourceHash !== cogHash) throw new JobError('INVALID_COG', 'COG full-resolution pixel bytes differ from the source.');
@@ -149,10 +179,63 @@ export async function buildScientific(input: string, output: string, options: Op
   progress('Scientific raster: validating COG and source values', 65);
   const result = JSON.parse(await run('gdalinfo', ['-json', '-checksum', cog], { ...work, capture: true }));
   const a = source.bands[0], b = result.bands?.[0];
-  if (result.metadata?.IMAGE_STRUCTURE?.LAYOUT !== 'COG' || result.driverShortName !== 'GTiff' || result.bands?.length !== 1 || !b || b.type !== a.type || b.checksum !== a.checksum || JSON.stringify(result.size) !== JSON.stringify(source.size) || JSON.stringify(result.geoTransform) !== JSON.stringify(source.geoTransform) || String(b.noDataValue) !== String(a.noDataValue) || (b.scale ?? 1) !== (a.scale ?? 1) || (b.offset ?? 0) !== (a.offset ?? 0) || (b.unit ?? '') !== (a.unit ?? '') || (!options.sourceCrs && result.coordinateSystem?.wkt !== source.coordinateSystem?.wkt) || (Math.max(...result.size) > 512 && !b.overviews?.length)) throw new JobError('INVALID_COG', 'COG layout, georeference, numeric values or metadata did not pass validation.');
+  { const failures = cogFailures(source, result, !!options.sourceCrs); if (failures.length) throw new JobError('INVALID_COG', `COG layout, georeference, numeric values or metadata did not pass validation (${failures.join(', ')}).`); }
   const metadata = { kind: 'scientific', format: 'cog', purpose: 'scientific', bounds: info.bounds, source: info, sourceStatistics: source.bands[0].metadata?.[''] ?? {}, cog: { crsWkt: result.coordinateSystem?.wkt, geoTransform: result.geoTransform, width: result.size[0], height: result.size[1], noData: b.noDataValue, scale: b.scale ?? 1, offset: b.offset ?? 0, unit: b.unit ?? '' }, cogBytes: (await stat(cog)).size };
   await writeFile(join(output, 'manifest.json'), JSON.stringify(metadata, null, 2));
   for (const name of ['scientific.tif', 'manifest.json']) {
+    const file = await open(join(output, name), 'r+'); try { await file.sync(); } finally { await file.close(); }
+  }
+  return metadata;
+}
+
+/** Terrain preflight shared by single-file jobs and group layers: metadata agreement, extent, zoom, tile count. */
+function terrainPlan(info: Inspection, options: Options) {
+  if (info.unit) {
+    const declared = /^(m|metre|meter|metres|meters)$/i.test(info.unit) ? 'm' : /^(ft|foot|feet|international foot|international feet)$/i.test(info.unit) ? 'ft' : undefined;
+    if (!declared || declared !== options.elevationUnit) throw new JobError('ELEVATION_UNIT_CONFLICT', `Source band units (${info.unit}) do not match supported terrain units. Correct the source metadata or units before generating terrain.`);
+  }
+  if (info.inferredHeightReference && info.inferredHeightReference !== options.heightReference) throw new JobError('HEIGHT_REFERENCE_CONFLICT', `Source vertical metadata indicates ${info.inferredHeightReference} heights, but ${options.heightReference} was selected.`);
+  if (!info.bounds || info.nativeZoom === undefined) throw new JobError('MISSING_EXTENT', 'Could not determine terrain coverage and resolution from the embedded CRS.');
+  if (options.maxZoom > info.nativeZoom) throw new JobError('EXCESSIVE_ZOOM', `Maximum terrain zoom ${options.maxZoom} exceeds source resolution (recommended ${info.nativeZoom}).`);
+  const grids = Array.from({ length: options.maxZoom - options.minZoom + 1 }, (_, i) => terrainGrid(info.bounds!, options.minZoom + i));
+  if (grids.reduce((sum, grid) => sum + grid.count, 0) > config.maxTiles) throw new JobError('TILE_LIMIT', 'Terrain tile count exceeds the configured limit. Reduce zoom or coverage.');
+  return grids;
+}
+
+/**
+ * Terrain tiles (Terrain-RGB or Terrarium MBTiles, optional PMTiles) straight
+ * from an already verified group-mosaic COG. The COG is linked into the output
+ * as elevation.tif instead of being rewritten and re-hashed, which matters for
+ * mosaics of hundreds of millions of pixels.
+ */
+export async function buildTerrainFromCog(input: string, output: string, options: Options, execution: RunOptions, progress: (stage: string, percent: number) => void) {
+  if (options.pipeline !== 'elevation' || !options.groupLayer || options.elevationOutput === 'cog') throw new JobError('INVALID_OPTIONS', 'Group terrain jobs need a terrain output.');
+  const info = await inspect(input, options, execution);
+  if (!info.elevationCandidate) throw new JobError('UNSUPPORTED_ELEVATION', 'The group layer is not a single-band numeric GeoTIFF.');
+  const grids = terrainPlan(info, options);
+  const terrainBudget = (Math.max(...grids.map(g => g.count)) * 8 + grids.reduce((sum, g) => sum + g.count, 0) * 4) * tileSize ** 2;
+  if (terrainBudget > config.scratchBytes) throw new JobError('SCRATCH_LIMIT', 'Estimated terrain scratch space exceeds the configured budget. Reduce the maximum zoom.');
+  await checkDisk(terrainBudget);
+  await mkdir(output, { recursive: true });
+  const work = { ...execution, env: { ...(execution.env ?? toolEnvironment()), CPL_TMPDIR: output, GDAL_PAM_ENABLED: 'NO' } };
+  progress('Elevation: reading the group mosaic range', 5);
+  const source = JSON.parse(await run('gdalinfo', ['-json', '-stats', input], { ...work, capture: true }));
+  const band = source.bands?.[0];
+  if (Number(band?.metadata?.['']?.STATISTICS_VALID_PERCENT) === 0) throw new JobError('EMPTY_ELEVATION', 'The elevation raster has no valid pixels.');
+  const stats = band?.metadata?.[''] ?? {}, raw = [Number(stats.STATISTICS_MINIMUM), Number(stats.STATISTICS_MAXIMUM)];
+  if (!raw.every(Number.isFinite)) throw new JobError('ELEVATION_STATS', 'Could not determine the valid elevation range before terrain encoding.');
+  const factor = options.elevationUnit === 'ft' ? 0.3048 : 1, scale = info.scale ?? 1, offset = info.offset ?? 0;
+  const encoding = options.elevationOutput === 'terrarium' ? 'terrarium' : 'mapbox';
+  for (const value of raw) encodeHeight((value * scale + offset) * factor, encoding);
+  const cog = join(output, 'elevation.tif');
+  try { await link(input, cog); } catch { await copyFile(input, cog); }
+  const terrain = await buildTerrain(cog, output, options, info, grids, work, progress);
+  if (options.exportPmtiles) { progress('Elevation: exporting PMTiles', 92); await exportPmtiles(join(output, 'terrain.mbtiles'), join(output, 'terrain.pmtiles'), execution.signal); }
+  execution.signal?.throwIfAborted();
+  const metadata: Record<string, unknown> = { ...terrain, kind: 'elevation', format: options.elevationOutput, elevationKind: options.elevationKind, elevationUnit: options.elevationUnit, heightReference: options.heightReference, bounds: info.bounds, source: info, sourceStatistics: stats, exportPmtiles: !!options.exportPmtiles, group: options.groupLayer,
+    cog: { crsWkt: source.coordinateSystem?.wkt, geoTransform: source.geoTransform, width: source.size[0], height: source.size[1], noData: band.noDataValue, scale: band.scale ?? 1, offset: band.offset ?? 0 }, cogBytes: (await stat(cog)).size };
+  await writeFile(join(output, 'manifest.json'), JSON.stringify(metadata, null, 2));
+  for (const name of ['manifest.json', 'terrain.mbtiles', ...(options.exportPmtiles ? ['terrain.pmtiles'] : [])]) {
     const file = await open(join(output, name), 'r+'); try { await file.sync(); } finally { await file.close(); }
   }
   return metadata;
