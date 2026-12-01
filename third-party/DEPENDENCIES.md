@@ -2,7 +2,7 @@
 
 This inventory is generated from the committed `package-lock.json` and `third-party/MANIFEST.json`. It lists **285 non-root entries** (direct, transitive, development and platform-optional packages).
 
-- `package-lock.json` SHA-256: `da3f227b8bbf59d4a3edf7f8b87d4d1218292f538b8d009a73fa3cd78da8ca08`
+- `package-lock.json` SHA-256: `23463f2df7dbf55eacb23cb919453462a4978aa388844ce646aa5374456d000d`
 - Runtime entries: **223** · runtime-optional: **5** · development: **57**
 - Notice evidence: **249** verified from exact upstream tarballs · **36** metadata-only · **0** failed
 - Verification date: 2026-12-01 (scripts/verify-npm-notices.js@1)
@@ -257,7 +257,7 @@ This inventory is generated from the committed `package-lock.json` and `third-pa
 | `pako` | 1.0.11 | `(MIT AND Zlib)` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `parse-headers` | 2.0.6 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `path-expression-matcher` | 1.6.2 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
-| `pbf` | 5.1.2 | `BSD-3-Clause` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
+| `pbf` | 5.2.0 | `BSD-3-Clause` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `pend` | 1.2.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `pino` | 10.4.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `pino-abstract-transport` | 3.0.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
