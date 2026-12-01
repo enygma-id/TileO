@@ -127,9 +127,21 @@ export const config = {
   remoteInspectSeconds: integer('TILEO_REMOTE_INSPECT_SECONDS', 120, 10, 1800),
   remoteStageBytes: integer('TILEO_MAX_REMOTE_STAGE_MB', 65536, 1) * 1024 ** 2,
   remoteUrlHosts: (process.env.TILEO_REMOTE_URL_HOSTS ?? '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean),
+  // Elevation groups (multi-file DEM/DSM/DTM mosaics) and BBOX subsets.
+  elevationGroupMaxFiles: integer('TILEO_ELEVATION_GROUP_MAX_FILES', 400, 1, 5000),
+  elevationGroupBytes: integer('TILEO_ELEVATION_GROUP_MAX_MB', 65536) * 1024 ** 2,
+  elevationGroupMaxPixels: integer('TILEO_ELEVATION_GROUP_MAX_PIXELS', 4_000_000_000),
+  elevationInspectSeconds: integer('TILEO_ELEVATION_INSPECT_SECONDS', 120, 5, 3600),
+  elevationDraftHours: integer('TILEO_ELEVATION_DRAFT_HOURS', 24, 1, 720),
+  elevationPrepSeconds: integer('TILEO_ELEVATION_PREP_SECONDS', 1800, 10, 86400),
+  elevationPrepConcurrency: integer('TILEO_ELEVATION_PREP_CONCURRENCY', 1, 1, 8),
+  subsetMaxSide: integer('TILEO_SUBSET_MAX_SIDE', 4096, 1, 65536),
+  subsetMaxPixels: integer('TILEO_SUBSET_MAX_PIXELS', 4_194_304),
+  subsetConcurrency: integer('TILEO_SUBSET_CONCURRENCY', 2, 1, 64),
+  subsetSeconds: integer('TILEO_SUBSET_TIMEOUT_SECONDS', 60, 1, 3600),
 };
 export function initializeData() {
-  for (const dir of ['', 'input', 'scratch', 'output', 'logs']) mkdirSync(join(config.data, dir), { recursive: true });
+  for (const dir of ['', 'input', 'scratch', 'output', 'logs', 'elevation-groups']) mkdirSync(join(config.data, dir), { recursive: true });
 }
 export function toolEnvironment(): NodeJS.ProcessEnv {
   const env = { ...process.env };
