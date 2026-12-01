@@ -2,7 +2,7 @@
 
 This inventory is generated from the committed `package-lock.json` and `third-party/MANIFEST.json`. It lists **284 non-root entries** (direct, transitive, development and platform-optional packages).
 
-- `package-lock.json` SHA-256: `bc003ee15d4b51ddaf0397b56e5614ed095fb9a4c4ec5fec618f1fca5f47936c`
+- `package-lock.json` SHA-256: `9eddbcc7131d35efd67dd4a858f25317b696fed8fa10ecbac75898224df75677`
 - Runtime entries: **222** · runtime-optional: **5** · development: **57**
 - Notice evidence: **248** verified from exact upstream tarballs · **36** metadata-only · **0** failed
 - Verification date: 2026-12-01 (scripts/verify-npm-notices.js@1)
@@ -268,7 +268,7 @@ This inventory is generated from the committed `package-lock.json` and `third-pa
 | `potpack` | 2.1.0 | `ISC` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `process-nextick-args` | 2.0.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `process-warning` | 5.1.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
-| `proj4` | 2.22.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
+| `proj4` | 2.23.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `property-graph` | 4.1.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `protocol-buffers-schema` | 3.6.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `pure-rand` | 8.4.2 | `MIT` | development | `verified_upstream_tarball` | `LICENSE.txt` |
@@ -305,7 +305,7 @@ This inventory is generated from the committed `package-lock.json` and `third-pa
 | `vt-pbf/node_modules/@mapbox/vector-tile` | 1.3.1 | `BSD-3-Clause` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `vt-pbf/node_modules/pbf` | 3.3.0 | `BSD-3-Clause` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `web-worker` | 1.5.0 | `Apache-2.0` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
-| `wkt-parser` | 1.5.6 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
+| `wkt-parser` | 1.9.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `xml-naming` | 0.3.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `xml-utils` | 1.10.2 | `CC0-1.0` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `yauzl` | 3.4.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
