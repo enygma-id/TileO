@@ -22,6 +22,7 @@ export class Jobs {
     const columns = this.db.prepare('PRAGMA table_info(jobs)').all() as { name: string }[];
     if (!columns.some(c => c.name === 'started')) this.db.exec('ALTER TABLE jobs ADD COLUMN started TEXT');
     if (!columns.some(c => c.name === 'source')) this.db.exec('ALTER TABLE jobs ADD COLUMN source TEXT');
+    if (!columns.some(c => c.name.toLowerCase() === 'projectname')) this.db.exec('ALTER TABLE jobs ADD COLUMN projectName TEXT');
     const sessionColumns = this.db.prepare('PRAGMA table_info(sessions)').all() as { name: string }[];
     if (!sessionColumns.some(c => c.name === 'auth_fingerprint')) this.db.exec("ALTER TABLE sessions ADD COLUMN auth_fingerprint TEXT NOT NULL DEFAULT ''");
     this.db.exec(`CREATE TABLE IF NOT EXISTS progress_samples (
@@ -41,7 +42,8 @@ export class Jobs {
     if (!row) return undefined;
     const j = row as Job & { options: string; metadata: string | null; source?: string | null };
     const source = j.source ? JSON.parse(j.source) as InputSource : { kind: 'local' as const, input: j.input, filename: j.filename, size: j.size, sha256: j.sha256 };
-    return { ...j, options: JSON.parse(j.options), metadata: j.metadata ? JSON.parse(j.metadata) : null, source };
+    const { projectName, ...rest } = j;
+    return { ...rest, ...(projectName ? { projectName } : {}), options: JSON.parse(j.options), metadata: j.metadata ? JSON.parse(j.metadata) : null, source };
   }
   get(id: string) { return this.decode(this.db.prepare('SELECT * FROM jobs WHERE id=?').get(id)); }
   list() { return this.db.prepare('SELECT * FROM jobs ORDER BY created DESC LIMIT 100').all().map(row => this.decode(row)!); }
@@ -50,7 +52,7 @@ export class Jobs {
   }) {
     const conditions: string[] = [], values: string[] = [];
     if (q) {
-      const fields = ['id', 'filename', 'status', 'stage', 'code', 'error'];
+      const fields = ['id', 'filename', 'projectName', 'status', 'stage', 'code', 'error'];
       conditions.push(`(${fields.map(field => `instr(job_search_fold(${field}), ?) > 0`).join(' OR ')})`);
       values.push(...fields.map(() => q.toLowerCase()));
     }
@@ -67,13 +69,13 @@ export class Jobs {
       return { total, jobs: rows.map(row => this.decode(row)!) };
     })();
   }
-  enqueue(j: { id: string; filename: string; input: string; sha256: string; size: number; options: Options; source?: InputSource }) {
+  enqueue(j: { id: string; filename: string; projectName?: string; input: string; sha256: string; size: number; options: Options; source?: InputSource }) {
     this.db.transaction(() => {
       const count = this.db.prepare("SELECT count(*) AS n FROM jobs WHERE status IN ('QUEUED','RUNNING')").get() as { n: number };
       if (count.n >= config.queueLimit) throw new JobError('QUEUE_FULL', 'The queue is full. Please try again later.');
       const source = j.source ?? { kind: 'local', input: j.input, filename: j.filename, size: j.size, sha256: j.sha256 };
-      this.db.prepare("INSERT INTO jobs(id,filename,input,sha256,size,options,source,status,created,updated) VALUES(?,?,?,?,?,?,?,'QUEUED',?,?)")
-        .run(j.id, j.filename, j.input, j.sha256, j.size, JSON.stringify(j.options), JSON.stringify(source), new Date().toISOString(), new Date().toISOString());
+      this.db.prepare("INSERT INTO jobs(id,filename,projectName,input,sha256,size,options,source,status,created,updated) VALUES(?,?,?,?,?,?,?,?,'QUEUED',?,?)")
+        .run(j.id, j.filename, j.projectName ?? null, j.input, j.sha256, j.size, JSON.stringify(j.options), JSON.stringify(source), new Date().toISOString(), new Date().toISOString());
     }).immediate();
     return this.get(j.id)!;
   }

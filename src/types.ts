@@ -136,6 +136,7 @@ export function parseOptions(input: unknown, model3d = false): Options {
 }
 export interface Job {
   id: string; filename: string; input: string; sha256: string; size: number; options: Options;
+  projectName?: string;
   source?: InputSource;
   status: Status; stage: string; progress: number; cancel: number; attempt: number;
   created: string; updated: string; started: string | null; error: string | null; code: string | null;

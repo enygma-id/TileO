@@ -43,6 +43,13 @@ function publicJobWithEta(jobs: Jobs, job: Job) {
   const estimate = job.status === 'RUNNING' ? jobs.estimate(job.id) : undefined;
   return { ...publicJob(job), elapsedMs: estimate?.elapsedMs ?? null, remainingMs: estimate?.remainingMs ?? null };
 }
+function parseProjectName(value: unknown) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new JobError('INVALID_INPUT', 'Project name must be text.');
+  const name = value.trim();
+  if (name.length > 100 || /[\x00-\x1f\x7f]/.test(name)) throw new JobError('INVALID_INPUT', 'Project name must be a single line of at most 100 characters.');
+  return name || undefined;
+}
 function tokenHash(value: string) { return createHash('sha256').update(value).digest('hex'); }
 function equalToken(supplied: string, expected: string): boolean {
   const a = Buffer.from(supplied), b = Buffer.from(expected);
@@ -485,7 +492,8 @@ export async function createApp(jobs = new Jobs()) {
   });
   app.post('/api/jobs/from-source', async (req, reply) => {
     if (config.production) throw new JobError('PRODUCTION_READ_ONLY', 'Creating tile jobs is disabled on the hosted production instance.');
-    const body = req.body as { inspectionId?: unknown; options?: unknown; preflightOnly?: unknown } | null;
+    const body = req.body as { inspectionId?: unknown; options?: unknown; preflightOnly?: unknown; projectName?: unknown } | null;
+    const projectName = parseProjectName(body?.projectName);
     const inspectionId = String(body?.inspectionId ?? ''), pending = pendingStorageInspections.get(inspectionId);
     if (!pending || pending.expires <= Date.now()) throw new JobError('INSPECTION_EXPIRED', 'Storage inspection expired. Inspect the object again.');
     // Credential-bound inspections can only be spent by the session that
@@ -514,7 +522,7 @@ export async function createApp(jobs = new Jobs()) {
     if (pending.info.elevationCandidate && !options.rasterPurpose) throw new JobError('RASTER_PURPOSE_REQUIRED', 'Choose imagery, elevation, or scientific raster.');
     if (options.pipeline !== 'elevation' && options.pipeline !== 'scientific' && pending.info.elevationCandidate && pending.info.dataType !== 'Byte') throw new JobError('NUMERIC_RASTER_PURPOSE_REQUIRED', 'Choose Scientific raster to preserve numeric values, or Elevation only when values represent heights.');
     const id = randomUUID();
-    const job = jobs.enqueue({ id, filename: pending.filename, input: '', options, size: pending.source.size, sha256: '', source: pending.source });
+    const job = jobs.enqueue({ id, filename: pending.filename, projectName, input: '', options, size: pending.source.size, sha256: '', source: pending.source });
     pendingStorageInspections.delete(inspectionId);
     reply.code(202); return publicJobWithEta(jobs, job);
   });
@@ -570,8 +578,9 @@ export async function createApp(jobs = new Jobs()) {
     }
     return { deleted: !!inspection };
   });
-  app.post<{ Querystring: { filename: string; options?: string; inspectionId?: string } }>('/api/jobs', { bodyLimit: config.uploadBytes }, async (req, reply) => {
+  app.post<{ Querystring: { filename: string; options?: string; inspectionId?: string; projectName?: string } }>('/api/jobs', { bodyLimit: config.uploadBytes }, async (req, reply) => {
     if (config.production) throw new JobError('PRODUCTION_READ_ONLY', 'Creating tile jobs is disabled on the hosted production instance. Clone the repository and run TileO locally.');
+    const projectName = parseProjectName(req.query.projectName);
     if (req.query.inspectionId) {
       const pending = pendingInspections.get(req.query.inspectionId);
       if (!pending || pending.expires <= Date.now()) throw new JobError('INSPECTION_EXPIRED', 'File inspection expired. Select the file again to inspect it.');
@@ -604,7 +613,7 @@ export async function createApp(jobs = new Jobs()) {
       const id = randomUUID(), input = `${id}${extname(pending.filename).toLowerCase()}`, final = join(config.data, 'input', input);
       await rename(pending.path, final);
       try {
-        const job = jobs.enqueue({ id, filename: pending.filename, input, options, size: pending.size, sha256: pending.sha256 });
+        const job = jobs.enqueue({ id, filename: pending.filename, projectName, input, options, size: pending.size, sha256: pending.sha256 });
         pendingInspections.delete(req.query.inspectionId);
         await rm(pending.directory, { recursive: true, force: true });
         reply.code(202); return publicJobWithEta(jobs, job);
@@ -647,7 +656,7 @@ export async function createApp(jobs = new Jobs()) {
       }
       const handle = await open(temp, 'r+'); try { await handle.sync(); } finally { await handle.close(); }
       await rename(temp, final);
-      const job = jobs.enqueue({ id, filename, input, options, size, sha256: hash.digest('hex') }); enqueued = true;
+      const job = jobs.enqueue({ id, filename, projectName, input, options, size, sha256: hash.digest('hex') }); enqueued = true;
       reply.code(202); return publicJobWithEta(jobs, job);
     } finally {
       uploads--; req.raw.setTimeout(0);

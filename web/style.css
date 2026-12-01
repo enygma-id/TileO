@@ -1022,6 +1022,29 @@ a.action:hover { text-decoration: underline; }
   align-items: center;
 }
 
+.job-title, .job-identity {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
+
+.job-title { flex: 1; }
+.job-identity { margin-top: 4px; color: var(--ink-secondary); font-size: 11px; }
+.job .job-copy { flex: 0 0 auto; }
+.job-identity code, .job-source-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.job-copy-buffer {
+  position: fixed;
+  inset: 0 auto auto 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .job strong {
   font-size: 13px;
   min-width: 0;

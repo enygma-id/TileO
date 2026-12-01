@@ -49,7 +49,7 @@
             <div id="eg-create" class="eg-create" hidden>
               <p class="hint">Each GeoTIFF is checked on upload. Problems such as a missing CRS can be fixed here before publishing. Published groups appear under <strong>Elevation groups</strong>.</p>
               <div id="eg-start">
-                <label for="eg-name">Group name</label><input id="eg-name" type="text" maxlength="100" autocomplete="off" placeholder="For example: DEMNAS Banten">
+                <label for="eg-name">Project name</label><input id="eg-name" type="text" maxlength="100" autocomplete="off" placeholder="For example: DEMNAS Banten">
                 <label id="eg-drop" class="file-picker eg-drop" for="eg-files">
                   <span class="file-icon"><svg class="icon icon-fw" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 3 4 8 5-5 5 15H2L8 3z" /></svg></span>
                   <strong>Choose GeoTIFF tiles or a ZIP</strong>
@@ -155,6 +155,7 @@
               <span class="selected-file-details"><strong id="file-name"></strong><small id="file-size"></small></span>
               <button id="clear-file" class="clear-file" type="button" aria-label="Remove selected file"><svg class="icon" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></svg></button>
             </div>
+            <div><label for="project-name">Project name <span class="hint">(optional)</span></label><input id="project-name" type="text" maxlength="100" autocomplete="off" placeholder="Uses the filename if left blank"></div>
             <div id="raster-purpose-group" hidden><label for="raster-purpose">Raster purpose</label><select id="raster-purpose" disabled><option value="">Choose purpose…</option><option value="imagery">Imagery / grayscale</option><option value="elevation">Elevation (DEM / DSM / DTM)</option><option value="scientific">Scientific numeric raster</option><option value="encoded" hidden disabled>RG-Encoded / R-Encoded tiles</option></select><p class="hint">Choose the output for this numeric raster.</p></div>
             <div id="encoded-options-group" class="dataset-options-group" hidden>
               <label for="encoded-preset">Encoding preset</label>

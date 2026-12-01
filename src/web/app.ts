@@ -1416,6 +1416,7 @@ element('job-form').addEventListener('submit', async event => {
   };
   if ('minZoom' in options && typeof options.minZoom === 'number' && typeof options.maxZoom === 'number' && options.minZoom > options.maxZoom) { notice('Minimum zoom cannot exceed maximum zoom.'); return; }
   if ('includeProperties' in options && Array.isArray((options as { includeProperties?: unknown }).includeProperties) && ((options as { includeProperties: string[] }).includeProperties.length === 0) && !window.confirm('No attributes selected. The output will be pure geometry. Continue?')) return;
+  const projectName = field('project-name').trim();
   if (inputSourceMode === 's3') {
     if (!inspectionId || !remoteDataset) { notice('Inspect the S3 object again before creating the job.'); return; }
     const submit = element<HTMLButtonElement>('submit'); submit.disabled = true;
@@ -1423,7 +1424,7 @@ element('job-form').addEventListener('submit', async event => {
     element('upload-status').querySelector('label')!.firstChild!.textContent = 'Creating remote job ';
     element<HTMLProgressElement>('upload-progress').removeAttribute('value'); element('upload-percent').textContent = '';
     try {
-      await api('/api/jobs/from-source', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ inspectionId, options }) });
+      await api('/api/jobs/from-source', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ inspectionId, options, ...(projectName ? { projectName } : {}) }) });
       resetJobForm(); notice('Remote URL job created. The worker will read the selected dataset from storage.'); await refresh();
     } catch (error) { notice(error instanceof Error ? error.message : String(error)); }
     finally { submit.disabled = false; element('upload-status').hidden = true; element<HTMLProgressElement>('upload-progress').value = 0; }
@@ -1434,7 +1435,7 @@ element('job-form').addEventListener('submit', async event => {
   element<HTMLButtonElement>('submit').disabled = true; element('upload-status').hidden = false;
   element('upload-status').querySelector('label')!.firstChild!.textContent = inspectionId ? 'Creating job ' : 'Uploading ';
   element<HTMLProgressElement>('upload-progress').value = 0; element('upload-percent').textContent = '0%';
-  const query = new URLSearchParams({ filename: localFile.name, options: JSON.stringify(options), ...(inspectionId ? { inspectionId } : {}) });
+  const query = new URLSearchParams({ filename: localFile.name, options: JSON.stringify(options), ...(inspectionId ? { inspectionId } : {}), ...(projectName ? { projectName } : {}) });
   xhr.open('POST', `/api/jobs?${query}`);
   xhr.setRequestHeader('Content-Type', 'application/octet-stream');
   xhr.upload.onprogress = event => { if (event.lengthComputable) { const pct = Math.round(event.loaded / event.total * 100); element<HTMLProgressElement>('upload-progress').value = pct; element('upload-percent').textContent = `${pct}%`; } };
@@ -1466,6 +1467,26 @@ function button(label: string, action: () => Promise<void>, className = 'seconda
   btn.append(document.createTextNode(icon && label ? ` ${label}` : label));
   btn.onclick = async () => { btn.disabled = true; try { await action(); } catch (error) { notice(String(error)); } finally { btn.disabled = false; } };
   return btn;
+}
+async function copyJobValue(value: string, label: string) {
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    const previous = document.activeElement;
+    const field = document.createElement('textarea');
+    field.value = value;
+    field.readOnly = true;
+    field.className = 'job-copy-buffer';
+    document.body.append(field);
+    field.select();
+    try {
+      if (!document.execCommand('copy')) throw new Error(`Could not copy the ${label.toLowerCase()}.`);
+    } finally {
+      field.remove();
+      if (previous instanceof HTMLElement) previous.focus();
+    }
+  }
+  notice(`${label} copied to clipboard.`);
 }
 const STATUS_ICON: Record<string, string> = {
   QUEUED: 'clock',
@@ -1714,7 +1735,7 @@ function renderJobs(jobs?: Job[]) {
     if (serialized !== lastJobs) { lastJobs = serialized; allJobs = jobs.filter(job => job.options.pipeline !== 'elevation-group'); }
   }
   const query = element<HTMLInputElement>('job-search').value.trim().toLowerCase();
-  const filtered = allJobs.filter(job => !query || [job.filename, job.status, job.stage, job.code, job.error].some(value => value?.toLowerCase().includes(query)));
+  const filtered = allJobs.filter(job => !query || [job.id, job.projectName, job.filename, job.status, job.stage, job.code, job.error].some(value => value?.toLowerCase().includes(query)));
   const onMapIds = new Set(jobMapLayers.keys());
   if (activeJob && !jobMapLayers.size) onMapIds.add(activeJob.id);
   // Map layers are persistent context, not part of pagination. Keep every
@@ -1761,11 +1782,27 @@ function renderJobs(jobs?: Job[]) {
       list.append(heading); browseHeadingAdded = true;
     }
     const head = document.createElement('div'); head.className = 'job-head';
-    const name = textNode('strong', job.filename);
-    name.title = `${job.filename} · created ${new Date(job.created).toLocaleString()}`;
+    const displayName = job.projectName ?? job.filename;
+    const title = document.createElement('div'); title.className = 'job-title';
+    const name = textNode('strong', displayName);
+    name.title = displayName;
+    const copyName = button('', () => copyJobValue(displayName, 'Name'), 'job-copy icon-only', 'copy');
+    copyName.title = 'Copy name';
+    copyName.setAttribute('aria-label', 'Copy name');
+    title.append(name, copyName);
     const corner = document.createElement('span'); corner.className = 'job-corner';
     corner.append(statusBadge(job.status), jobMenu(job));
-    head.append(name, corner); article.append(head);
+    head.append(title, corner); article.append(head);
+    if (job.projectName) {
+      const sourceName = textNode('p', job.filename, 'hint job-source-name');
+      sourceName.title = job.filename;
+      article.append(sourceName);
+    }
+    const identity = document.createElement('div'); identity.className = 'job-identity';
+    const id = textNode('code', job.id);
+    id.title = job.id;
+    identity.append(id, button('Copy ID', () => copyJobValue(job.id, 'Job ID'), 'job-copy', 'copy'));
+    article.append(identity);
     article.append(textNode('p', `${job.source?.kind === 's3' ? 'S3 · ' : job.source?.kind === 'url' ? 'URL · ' : ''}${bytes(job.size)} · ${job.options.pipeline === 'elevation' ? job.options.elevationOutput !== 'cog' ? `COG + ${job.options.elevationOutput}` : 'Elevation COG' : job.options.pipeline === 'scientific' ? job.options.scientificOutput === 'encoded-tiles' ? 'Encoded raster PNG' : 'Scientific COG' : job.filename.toLowerCase().endsWith('.glb') ? '3D Tiles' : `Zoom ${job.options.minZoom}–${job.options.maxZoom}`} · ${new Date(job.created).toLocaleString()}`, 'hint'));
     if (job.status === 'SUCCEEDED' && job.metadata && typeof job.metadata === 'object') {
       const meta = job.metadata as { tileCount?: unknown; minZoom?: unknown; maxZoom?: unknown; maxTileBytes?: unknown; totalTileBytes?: unknown; cogBytes?: unknown; minKeptPct?: unknown; batch?: { active?: unknown; stream?: unknown; mode?: unknown; normalization?: unknown; featureCount?: unknown; batchCount?: unknown; fallback?: unknown } };

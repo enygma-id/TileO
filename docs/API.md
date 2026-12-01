@@ -223,7 +223,9 @@ Only `SUCCEEDED` jobs expose downloads and tiles. `DELETE` removes terminal jobs
 
 Use `GET /api/jobs?page=2&pageSize=20&q=jakarta&status=SUCCEEDED&pipeline=elevation` to search and paginate jobs on the server. The response contains `jobs`, `page`, `pageSize`, and `total` (the count after filters). Page numbers start at 1, page size defaults to 20 and accepts 1–100, and pages beyond the last result have an empty `jobs` array.
 
-`q` searches job ID, filename, status, stage, error code, and error message by case-insensitive substring. Exact filters include `status`, `pipeline` (`elevation`, `scientific`, or `elevation-group`), and `groupId` (elevation group UUID, matching publish and output jobs). Filters combine with AND. Without supported query parameters, the endpoint returns the latest 100 jobs as an array.
+`q` searches job ID, project name, filename, status, stage, error code, and error message by case-insensitive substring. Exact filters include `status`, `pipeline` (`elevation`, `scientific`, or `elevation-group`), and `groupId` (elevation group UUID, matching publish and output jobs). Filters combine with AND. Without supported query parameters, the endpoint returns the latest 100 jobs as an array.
+
+Set the optional `projectName` query parameter on `POST /api/jobs` or the `projectName` JSON field on `POST /api/jobs/from-source` to give the job a display name of up to 100 characters. The response includes `projectName` when supplied. The source filename is retained in `filename`.
 
 Poll a job with `GET /api/jobs/:id` until `status` is `SUCCEEDED`, `FAILED`, or `CANCELLED`.
 
