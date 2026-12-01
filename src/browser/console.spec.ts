@@ -2,6 +2,11 @@ import { test, expect } from '@playwright/test';
 test('English console uploads, converts with Tippecanoe, previews and rejects invalid CRS', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (value: string) => sessionStorage.setItem('test-clipboard', value),
+    } });
+  });
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(page.locator('#connection')).toContainText('Worker connected', { timeout: 30000 });
@@ -31,11 +36,20 @@ test('English console uploads, converts with Tippecanoe, previews and rejects in
   await expect(page.locator('#vector-options-group')).toBeVisible();
   await expect(page.locator('#raster-options-group')).toBeHidden();
   await page.locator('#max-zoom').fill('4');
+  const projectName = 'Long project name for the original building footprints around Makassar';
+  await page.getByLabel('Project name (optional)').fill(projectName);
   await page.getByRole('button', { name: 'Create tile job' }).click();
   const job = page.locator('article').filter({ hasText: file.name });
   await expect(job.locator('.badge')).toHaveText('SUCCEEDED', { timeout: 90000 });
   await page.reload();
   await expect(job.locator('.badge')).toHaveText('SUCCEEDED');
+  await expect(job.locator('.job-title strong')).toHaveText(projectName);
+  await job.getByRole('button', { name: 'Copy name', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('test-clipboard'))).toBe(projectName);
+  const jobId = await job.locator('.job-identity code').textContent();
+  expect(jobId).toMatch(/^[0-9a-f-]{36}$/);
+  await job.getByRole('button', { name: 'Copy ID', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('test-clipboard'))).toBe(jobId);
   await job.getByRole('button', { name: 'Add to map', exact: true }).click();
   await expect(page.locator('#map canvas')).toBeVisible();
   await expect(page.locator('#preview-name')).toHaveText(file.name);

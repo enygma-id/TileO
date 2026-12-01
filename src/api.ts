@@ -1,10 +1,12 @@
+import { encodedTilePlan } from './encoded-raster.js';
+import { resolveEncodedBands } from './encoded-options.js';
 import Fastify from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 import Database from 'better-sqlite3';
 import { randomUUID, randomBytes, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rename, rm, open, stat, readdir, readFile } from 'node:fs/promises';
-import { join, extname, relative, basename } from 'node:path';
+import { mkdir, rename, rm, open, stat, readdir, readFile, realpath } from 'node:fs/promises';
+import { join, extname, relative, basename, resolve, sep } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
@@ -17,11 +19,14 @@ import { addGltfCompanion, model3dPackageInfo, model3dPackageReadme, readGltfCom
 import { capabilities, tileMime, wmtsException } from './wmts.js';
 import { terrainGrid } from './elevation.js';
 import { inspect } from './inspect.js';
+import { inspectTilesetArchive, rejectLooseTileset, tilesetArchiveMime } from './tileset-archive.js';
 import { sourcePreview } from './source-preview.js';
 import { run } from './process.js';
 import { isLocalHost, isLocalOrigin } from './network.js';
 import { inspectS3Object, inspectUrlObject, publicRemoteUrl, publicStorageConnections, resolveS3Access, s3Fetch, s3GdalInput, urlFetch, urlGdalInput, type SealedCredentialLoader } from './storage.js';
 import { issueByocCredentials, sealByocEntry, validateByocTarget } from './storage-auth.js';
+import { registerElevationGroupRoutes } from './elevation-group-api.js';
+import { httpError } from './elevation-group.js';
 
 function publicJob(job: Job) {
   const { input, ...result } = job;
@@ -37,6 +42,13 @@ function publicJob(job: Job) {
 function publicJobWithEta(jobs: Jobs, job: Job) {
   const estimate = job.status === 'RUNNING' ? jobs.estimate(job.id) : undefined;
   return { ...publicJob(job), elapsedMs: estimate?.elapsedMs ?? null, remainingMs: estimate?.remainingMs ?? null };
+}
+function parseProjectName(value: unknown) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new JobError('INVALID_INPUT', 'Project name must be text.');
+  const name = value.trim();
+  if (name.length > 100 || /[\x00-\x1f\x7f]/.test(name)) throw new JobError('INVALID_INPUT', 'Project name must be a single line of at most 100 characters.');
+  return name || undefined;
 }
 function tokenHash(value: string) { return createHash('sha256').update(value).digest('hex'); }
 function equalToken(supplied: string, expected: string): boolean {
@@ -98,7 +110,7 @@ export async function createApp(jobs = new Jobs()) {
   jobs.db.prepare('DELETE FROM sessions WHERE expires<? OR auth_fingerprint<>?').run(Date.now(), config.token ? authFingerprint() : '');
   app.addContentTypeParser('application/octet-stream', (_req, payload, done) => done(null, payload));
   let uploads = 0;
-  const pendingInspections = new Map<string, { filename: string; path: string; directory: string; size: number; sha256: string; info: Awaited<ReturnType<typeof inspect>>; expires: number }>();
+  const pendingInspections = new Map<string, { filename: string; path: string; directory: string; size: number; sha256: string; info: Awaited<ReturnType<typeof inspect>> | NonNullable<Awaited<ReturnType<typeof inspectTilesetArchive>>>; expires: number }>();
   const pendingStorageInspections = new Map<string, { filename: string; source: S3InputSource | UrlInputSource; info: Awaited<ReturnType<typeof inspect>>; owner: string; expires: number }>();
   const expireInspections = async () => {
     for (const [id, inspection] of pendingInspections) if (inspection.expires <= Date.now()) {
@@ -266,7 +278,33 @@ export async function createApp(jobs = new Jobs()) {
     reply.header('Cache-Control', 'no-store').header('Set-Cookie', `tileo_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secureCookie(req) ? '; Secure' : ''}`);
     return { ok: true };
   });
-  app.get('/api/jobs', async () => jobs.list().map(job => publicJobWithEta(jobs, job)));
+  app.get<{ Querystring: Record<string, unknown> }>('/api/jobs', {
+    schema: {
+      querystring: {
+        type: 'object',
+        properties: {
+          page: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+          pageSize: { type: 'integer', minimum: 1, maximum: 100 },
+          q: { type: 'string', maxLength: 256 },
+          status: { type: 'string', enum: ['QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELLED'] },
+          pipeline: { type: 'string', enum: ['elevation', 'scientific', 'elevation-group'] },
+          groupId: { type: 'string', format: 'uuid' },
+        },
+      },
+    },
+  }, async req => {
+    const { page, pageSize, q, status, pipeline, groupId } = req.query as {
+      page?: number; pageSize?: number; q?: string; status?: string; pipeline?: string; groupId?: string;
+    };
+    if ([page, pageSize, q, status, pipeline, groupId].every(value => value === undefined)) {
+      return jobs.list().map(job => publicJobWithEta(jobs, job));
+    }
+    const currentPage = page ?? 1, limit = pageSize ?? 20;
+    const offset = (currentPage - 1) * limit;
+    if (!Number.isSafeInteger(offset)) throw new JobError('INVALID_INPUT', 'The requested page offset is too large.');
+    const result = jobs.listPage({ limit, offset, q: q?.trim(), status, pipeline, groupId: groupId?.toLowerCase() });
+    return { jobs: result.jobs.map(job => publicJobWithEta(jobs, job)), page: currentPage, pageSize: limit, total: result.total };
+  });
   app.get<{ Params: { id: string } }>('/api/jobs/:id', async req => publicJobWithEta(jobs, jobById(req.params.id)));
   app.get('/api/storage/connections', async () => publicStorageConnections());
   app.get('/api/storage/iam-info', async () => {
@@ -454,7 +492,8 @@ export async function createApp(jobs = new Jobs()) {
   });
   app.post('/api/jobs/from-source', async (req, reply) => {
     if (config.production) throw new JobError('PRODUCTION_READ_ONLY', 'Creating tile jobs is disabled on the hosted production instance.');
-    const body = req.body as { inspectionId?: unknown; options?: unknown } | null;
+    const body = req.body as { inspectionId?: unknown; options?: unknown; preflightOnly?: unknown; projectName?: unknown } | null;
+    const projectName = parseProjectName(body?.projectName);
     const inspectionId = String(body?.inspectionId ?? ''), pending = pendingStorageInspections.get(inspectionId);
     if (!pending || pending.expires <= Date.now()) throw new JobError('INSPECTION_EXPIRED', 'Storage inspection expired. Inspect the object again.');
     // Credential-bound inspections can only be spent by the session that
@@ -465,12 +504,25 @@ export async function createApp(jobs = new Jobs()) {
     }
     let options;
     try { options = parseOptions(body?.options ?? {}); } catch (error) { if (error instanceof JobError) throw error; throw new JobError('INVALID_OPTIONS', 'Options must be valid.'); }
+    if (body?.preflightOnly !== undefined && typeof body.preflightOnly !== 'boolean') throw new JobError('INVALID_OPTIONS', 'preflightOnly must be boolean.');
+    if (options.encoding) {
+      const bands = resolveEncodedBands(options.encoding, pending.info.encodedBands);
+      if ((body?.options as Record<string, unknown>)?.maxZoom === undefined && pending.info.nativeZoom !== undefined) {
+        options.maxZoom = Math.max(options.minZoom, pending.info.nativeZoom);
+      }
+      const plan = encodedTilePlan(pending.info, options);
+      if (body?.preflightOnly) return { options, bands, bounds: plan.bounds, nativeZoom: pending.info.nativeZoom, estimatedTiles: plan.count };
+    }
+    if (body?.preflightOnly) throw new JobError('INVALID_OPTIONS', 'preflightOnly is available for encoded tile requests.');
+    if (pending.info.encodedBands?.length && !pending.info.elevationCandidate && pending.info.bands !== 1 && !options.pipeline) {
+      throw new JobError('UNSUPPORTED_RASTER', 'Use an encoded tile preflight to validate selected bands from a multiband numeric COG.');
+    }
     if (options.pipeline === 'elevation' && !pending.info.elevationCandidate) throw new JobError('UNSUPPORTED_ELEVATION', 'Elevation requires a single-band numeric COG.');
-    if (options.pipeline === 'scientific' && !pending.info.elevationCandidate) throw new JobError('UNSUPPORTED_SCIENTIFIC_RASTER', 'Scientific raster requires a single-band numeric COG.');
+    if (options.pipeline === 'scientific' && !options.encoding && !pending.info.elevationCandidate) throw new JobError('UNSUPPORTED_SCIENTIFIC_RASTER', 'Scientific raster requires a single-band numeric COG.');
     if (pending.info.elevationCandidate && !options.rasterPurpose) throw new JobError('RASTER_PURPOSE_REQUIRED', 'Choose imagery, elevation, or scientific raster.');
     if (options.pipeline !== 'elevation' && options.pipeline !== 'scientific' && pending.info.elevationCandidate && pending.info.dataType !== 'Byte') throw new JobError('NUMERIC_RASTER_PURPOSE_REQUIRED', 'Choose Scientific raster to preserve numeric values, or Elevation only when values represent heights.');
     const id = randomUUID();
-    const job = jobs.enqueue({ id, filename: pending.filename, input: '', options, size: pending.source.size, sha256: '', source: pending.source });
+    const job = jobs.enqueue({ id, filename: pending.filename, projectName, input: '', options, size: pending.source.size, sha256: '', source: pending.source });
     pendingStorageInspections.delete(inspectionId);
     reply.code(202); return publicJobWithEta(jobs, job);
   });
@@ -504,8 +556,11 @@ export async function createApp(jobs = new Jobs()) {
       await mkdir(directory, { recursive: true });
       await pipeline(req.body, meter, createWriteStream(path, { flags: 'wx' }));
       if (!size || (length && size !== length)) throw new JobError('INVALID_INPUT', 'The upload was empty or incomplete.');
+      await rejectLooseTileset(path, filename, size);
       const input = extension === '.zip' ? `/vsizip/${path.replaceAll('\\', '/')}` : path;
-      const info = await inspect(input, parseOptions({}), { signal: controller.signal, log: join(directory, 'inspect.log'), timeoutMs: config.timeout * 1000, deadlineMs: Date.now() + config.timeout * 1000 }, true);
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(config.timeout * 1000)]);
+      const archive = extension === '.zip' ? await inspectTilesetArchive(path, signal) : undefined;
+      const info = archive ?? await inspect(input, parseOptions({}), { signal, log: join(directory, 'inspect.log'), timeoutMs: config.timeout * 1000, deadlineMs: Date.now() + config.timeout * 1000 }, true);
       const digest = hash.digest('hex');
       pendingInspections.set(id, { filename, path, directory, size, sha256: digest, info, expires: Date.now() + 30 * 60000 });
       retained = true;
@@ -523,24 +578,42 @@ export async function createApp(jobs = new Jobs()) {
     }
     return { deleted: !!inspection };
   });
-  app.post<{ Querystring: { filename: string; options?: string; inspectionId?: string } }>('/api/jobs', { bodyLimit: config.uploadBytes }, async (req, reply) => {
+  app.post<{ Querystring: { filename: string; options?: string; inspectionId?: string; projectName?: string } }>('/api/jobs', { bodyLimit: config.uploadBytes }, async (req, reply) => {
     if (config.production) throw new JobError('PRODUCTION_READ_ONLY', 'Creating tile jobs is disabled on the hosted production instance. Clone the repository and run TileO locally.');
+    const projectName = parseProjectName(req.query.projectName);
     if (req.query.inspectionId) {
       const pending = pendingInspections.get(req.query.inspectionId);
       if (!pending || pending.expires <= Date.now()) throw new JobError('INSPECTION_EXPIRED', 'File inspection expired. Select the file again to inspect it.');
       if (req.query.filename && req.query.filename !== pending.filename) throw new JobError('INVALID_INPUT', 'The inspected filename does not match.');
       let options;
-      try { options = parseOptions(JSON.parse(req.query.options ?? '{}')); } catch (e) { if (e instanceof JobError) throw e; throw new JobError('INVALID_OPTIONS', 'Options must be valid JSON.'); }
+      let requestedOptions: Record<string, unknown>;
+      try { requestedOptions = JSON.parse(req.query.options ?? '{}'); options = parseOptions(requestedOptions); } catch (e) { if (e instanceof JobError) throw e; throw new JobError('INVALID_OPTIONS', 'Options must be valid JSON.'); }
+      if (options.encoding) {
+        if (pending.info.kind !== 'raster') throw new JobError('INVALID_ENCODED_SOURCE', 'Select a numeric COG.');
+        resolveEncodedBands(options.encoding, pending.info.encodedBands);
+        if (requestedOptions.maxZoom === undefined && pending.info.nativeZoom !== undefined) {
+          options.maxZoom = Math.max(options.minZoom, pending.info.nativeZoom);
+        }
+        encodedTilePlan(pending.info, options);
+      }
+      if (pending.info.kind === 'raster' && pending.info.encodedBands?.length && pending.info.bands !== 1 && !options.pipeline) {
+        throw new JobError('UNSUPPORTED_RASTER', 'Multiband numeric COGs require the encoded raster workflow.');
+      }
+      if (pending.info.kind === 'model3d') {
+        if (options.pipeline) throw new JobError('INVALID_OPTIONS', 'A 3D Tiles archive cannot use an elevation or scientific raster pipeline.');
+        options = { ...parseOptions({}), model3dArchive: true as const };
+      }
+      const elevationCandidate = pending.info.kind !== 'model3d' && pending.info.elevationCandidate;
       // A single GeoJSON layer can be named after the staging file; auto-select it after the upload is renamed.
       if (pending.info.kind === 'vector' && pending.info.layers?.length === 1 && options.layer === pending.info.layer) options.layer = null;
-      if (options.pipeline === 'elevation' && !pending.info.elevationCandidate) throw new JobError('UNSUPPORTED_ELEVATION', 'Elevation requires a single-band numeric GeoTIFF.');
-      if (options.pipeline === 'scientific' && !pending.info.elevationCandidate) throw new JobError('UNSUPPORTED_SCIENTIFIC_RASTER', 'Scientific raster requires a single-band numeric GeoTIFF.');
-      if (pending.info.elevationCandidate && !options.rasterPurpose) throw new JobError('RASTER_PURPOSE_REQUIRED', 'Choose whether this single-band numeric raster is imagery, elevation, or a scientific raster.');
-      if (options.pipeline !== 'elevation' && options.pipeline !== 'scientific' && pending.info.elevationCandidate && pending.info.dataType !== 'Byte') throw new JobError('NUMERIC_RASTER_PURPOSE_REQUIRED', 'Choose Scientific raster to preserve numeric values, or Elevation only when values represent heights.');
+      if (options.pipeline === 'elevation' && !elevationCandidate) throw new JobError('UNSUPPORTED_ELEVATION', 'Elevation requires a single-band numeric GeoTIFF.');
+      if (options.pipeline === 'scientific' && !options.encoding && !elevationCandidate) throw new JobError('UNSUPPORTED_SCIENTIFIC_RASTER', 'Scientific raster requires a single-band numeric GeoTIFF.');
+      if (elevationCandidate && !options.rasterPurpose) throw new JobError('RASTER_PURPOSE_REQUIRED', 'Choose whether this single-band numeric raster is imagery, elevation, or a scientific raster.');
+      if (options.pipeline !== 'elevation' && options.pipeline !== 'scientific' && pending.info.kind !== 'model3d' && elevationCandidate && pending.info.dataType !== 'Byte') throw new JobError('NUMERIC_RASTER_PURPOSE_REQUIRED', 'Choose Scientific raster to preserve numeric values, or Elevation only when values represent heights.');
       const id = randomUUID(), input = `${id}${extname(pending.filename).toLowerCase()}`, final = join(config.data, 'input', input);
       await rename(pending.path, final);
       try {
-        const job = jobs.enqueue({ id, filename: pending.filename, input, options, size: pending.size, sha256: pending.sha256 });
+        const job = jobs.enqueue({ id, filename: pending.filename, projectName, input, options, size: pending.size, sha256: pending.sha256 });
         pendingInspections.delete(req.query.inspectionId);
         await rm(pending.directory, { recursive: true, force: true });
         reply.code(202); return publicJobWithEta(jobs, job);
@@ -551,10 +624,11 @@ export async function createApp(jobs = new Jobs()) {
     if (!filename || filename.length > 200 || /[\\/\x00-\x1f]/.test(filename)) throw new JobError('INVALID_INPUT', 'Invalid filename.');
     const extension = extname(filename).toLowerCase();
     const allowed = ['.tif','.tiff','.geojson','.json','.geojsonl','.gpkg','.fgb','.zip','.png','.jpg','.jpeg','.webp','.jp2','.img','.vrt','.kml','.mbtiles','.pmtiles','.glb'];
-    if (!allowed.includes(extension)) throw new JobError('INVALID_INPUT', 'Supported inputs: GeoTIFF, GeoJSON, GeoPackage, FlatGeobuf, Shapefile (.zip), MBTiles, PMTiles, GLB, or other geospatial rasters/vectors.');
+    if (!allowed.includes(extension)) throw new JobError('INVALID_INPUT', 'Supported inputs: GeoTIFF, GeoJSON, GeoPackage, FlatGeobuf, Shapefile (.zip), MBTiles, PMTiles, GLB, 3D Tiles (.zip), or other geospatial rasters/vectors.');
     if (!(req.body instanceof Readable)) throw new JobError('INVALID_INPUT', 'Send the file as application/octet-stream.');
     let options;
     try { options = parseOptions(JSON.parse(req.query.options ?? '{}'), extension === '.glb'); } catch (e) { if (e instanceof JobError) throw e; throw new JobError('INVALID_OPTIONS', 'Options must be valid JSON.'); }
+    if (options.encoding) throw new JobError('INVALID_OPTIONS', 'Inspect the COG first and provide its inspectionId to create an encoded raster job.');
     const length = Number(req.headers['content-length'] ?? 0);
     if (length > config.uploadBytes) throw new JobError('UPLOAD_LIMIT', 'The file exceeds the upload limit.');
     uploads++;
@@ -572,9 +646,17 @@ export async function createApp(jobs = new Jobs()) {
       await checkDisk(length);
       await pipeline(req.body, meter, createWriteStream(temp, { flags: 'wx' }));
       if (!size || (length && size !== length)) throw new JobError('INVALID_INPUT', 'The upload was empty or incomplete.');
+      await rejectLooseTileset(temp, filename, size);
+      if (extension === '.zip') {
+        const archive = await inspectTilesetArchive(temp, AbortSignal.timeout(config.timeout * 1000));
+        if (archive) {
+          if (options.pipeline) throw new JobError('INVALID_OPTIONS', 'A 3D Tiles archive cannot use an elevation or scientific raster pipeline.');
+          options = { ...parseOptions({}), model3dArchive: true as const };
+        }
+      }
       const handle = await open(temp, 'r+'); try { await handle.sync(); } finally { await handle.close(); }
       await rename(temp, final);
-      const job = jobs.enqueue({ id, filename, input, options, size, sha256: hash.digest('hex') }); enqueued = true;
+      const job = jobs.enqueue({ id, filename, projectName, input, options, size, sha256: hash.digest('hex') }); enqueued = true;
       reply.code(202); return publicJobWithEta(jobs, job);
     } finally {
       uploads--; req.raw.setTimeout(0);
@@ -587,18 +669,42 @@ export async function createApp(jobs = new Jobs()) {
   });
   app.delete<{ Params: { id: string } }>('/api/jobs/:id', async req => {
     const job = jobById(req.params.id);
+    if (job.options.pipeline === 'elevation-group') throw httpError(409, 'GROUP_OWNED_JOB', 'This job publishes an elevation group. Delete the group with DELETE /api/elevation-groups/{groupId} to remove its sources, outputs and job together.');
     if (['QUEUED', 'RUNNING'].includes(job.status)) throw new JobError('INVALID_STATE', 'Running or queued jobs cannot be deleted.');
+    const model3d = job.input.endsWith('.glb') || job.options.model3dArchive;
     const outputDir = join(config.data, 'output', job.output ?? `${job.id}-${job.attempt}`);
     evictTileDbPrefix(outputDir);
     await Promise.all([
       ...(job.source && job.source.kind !== 'local' ? [] : [rm(join(config.data, 'input', job.input), { force: true })]),
-      rm(job.output ? join(config.data, 'output', job.output) : join(config.data, 'output', `${job.id}-${job.attempt}${job.input.endsWith('.glb') ? '-3dtiles' : job.options.pipeline === 'elevation' ? '-elevation' : job.options.pipeline === 'scientific' ? '-scientific' : job.options.exportPmtiles ? '-tiles' : '.mbtiles'}`), { recursive: job.input.endsWith('.glb') || job.options.pipeline === 'elevation' || job.options.pipeline === 'scientific' || !!job.options.exportPmtiles, force: true }),
+      rm(job.output ? join(config.data, 'output', job.output) : join(config.data, 'output', `${job.id}-${job.attempt}${model3d ? '-3dtiles' : job.options.pipeline === 'elevation' ? '-elevation' : job.options.pipeline === 'scientific' ? '-scientific' : job.options.exportPmtiles ? '-tiles' : '.mbtiles'}`), { recursive: model3d || job.options.pipeline === 'elevation' || job.options.pipeline === 'scientific' || !!job.options.exportPmtiles, force: true }),
       rm(join(config.data, 'logs', `${job.id}-${job.attempt}.log`), { force: true }),
       rm(join(config.data, 'scratch', `${job.id}-${job.attempt}`), { recursive: true, force: true }),
     ]);
     jobs.remove(job.id);
     return { deleted: true, id: job.id };
   });
+  // Storage access for elevation-group prefix imports: same rules as /api/storage/inspect
+  // (session-bound credentials, admin connections, BYOC targets) without staging an object.
+  const storageAccess = async (req: Parameters<typeof ownerHash>[0], body: Record<string, unknown>) => {
+    if (config.production) throw new JobError('PRODUCTION_READ_ONLY', 'Storage imports are disabled on the hosted production instance.');
+    const owner = ownerHash(req);
+    const credentialId = body.credentialId === undefined || body.credentialId === '' ? undefined : String(body.credentialId);
+    let connectionId = body.connectionId === undefined || body.connectionId === '' ? undefined : String(body.connectionId);
+    let credentialTarget: { endpoint: string; region: string; bucket: string; prefix?: string } | undefined;
+    let bucket = String(body.bucket ?? '');
+    if (credentialId) {
+      const row = sealedLoader(credentialId);
+      if (!row || row.expiresAt <= Date.now()) throw new JobError('STORAGE_CREDENTIALS_EXPIRED', 'The supplied storage credentials expired or were revoked. Register new credentials and try again.');
+      if (row.ownerHash !== owner) throw new JobError('STORAGE_CREDENTIALS_MISSING', 'These credentials belong to another session. Register your own bucket credentials first.');
+      if (row.endpoint) { credentialTarget = { endpoint: row.endpoint, region: row.region, bucket: row.bucket, ...(row.prefix ? { prefix: row.prefix } : {}) }; bucket = row.bucket; }
+      else connectionId = row.connectionId;
+    }
+    if (!bucket) throw new JobError('INVALID_INPUT', 'Choose a bucket.');
+    const access = await resolveS3Access({ ...(connectionId ? { connectionId } : {}), ...(credentialId ? { credentialId, ownerHash: owner } : {}), ...(credentialTarget ? { credentialTarget } : {}) }, sealedLoader);
+    return { access, bucket };
+  };
+  const elevationGroups = registerElevationGroupRoutes(app, jobs, { presentJob: job => publicJobWithEta(jobs, job), sendFileRange, storageAccess });
+  await elevationGroups.ready;
   app.get<{ Params: { id: string } }>('/api/jobs/:id/log', async (req, reply) => {
     const job = jobById(req.params.id), path = join(config.data, 'logs', `${job.id}-${job.attempt}.log`);
     try { await stat(path); } catch { return reply.type('text/plain').send('No process log is available yet.'); }
@@ -665,6 +771,11 @@ export async function createApp(jobs = new Jobs()) {
       const safe = requested ? trimFilenameEdges(requested.replace(/[^a-zA-Z0-9._ -]+/g, '-')).slice(0, 180) : undefined;
       return `attachment; filename="${safe || fallback}"`;
     };
+    if (job.options.model3dArchive) {
+      if (req.query.file) throw new JobError('NOT_FOUND', 'This import is available as its original ZIP.');
+      const file = join(config.data, 'input', job.input);
+      return reply.type('application/zip').header('Content-Disposition', disposition(`${sourceBase}.zip`)).header('Content-Length', (await stat(file)).size).send(createReadStream(file));
+    }
     if (job.input.endsWith('.glb')) {
       if (req.query.file === 'glb') {
         const source = join(config.data, 'input', job.input);
@@ -708,11 +819,16 @@ export async function createApp(jobs = new Jobs()) {
       const file = selected === 'cog' ? join(path, 'elevation.tif') : join(path, 'terrain.mbtiles');
       return reply.type(selected === 'cog' ? 'image/tiff' : 'application/octet-stream').header('Content-Disposition', disposition(`${sourceBase}-${name}`)).header('Content-Length', (await stat(file)).size).send(createReadStream(file));
     }
+    if (job.options.encoding) {
+      if (req.query.file) throw new JobError('NOT_FOUND', 'Encoded raster download format not found.');
+      const file = join(path, 'tiles.mbtiles');
+      return reply.type('application/octet-stream').header('Content-Disposition', disposition(`${sourceBase}-encoded.mbtiles`)).header('Content-Length', (await stat(file)).size).send(createReadStream(file));
+    }
     if (job.options.pipeline === 'scientific') {
       const file = join(path, 'scientific.tif');
       return reply.type('image/tiff').header('Content-Disposition', disposition(`${sourceBase}-scientific.tif`)).header('Content-Length', (await stat(file)).size).send(createReadStream(file));
     }
-    if (job.input.endsWith('.glb') || job.options.pipeline === 'elevation' || job.options.pipeline === 'scientific' || job.options.exportPmtiles) {
+    if (job.input.endsWith('.glb') || job.options.pipeline === 'elevation' || job.options.pipeline === 'elevation-group' || job.options.exportPmtiles) {
       const zip = new ZipFile();
       if (job.input.endsWith('.glb')) {
         const source = join(config.data, 'input', job.input);
@@ -732,7 +848,7 @@ export async function createApp(jobs = new Jobs()) {
       };
       await addDirectory(path);
       zip.end();
-      return reply.type('application/zip').header('Content-Disposition', disposition(`${sourceBase}-${job.options.pipeline === 'elevation' ? 'elevation' : job.input.endsWith('.glb') ? '3dtiles' : 'tiles'}.zip`)).send(zip.outputStream);
+      return reply.type('application/zip').header('Content-Disposition', disposition(`${sourceBase}-${job.options.pipeline === 'elevation' ? 'elevation' : job.options.pipeline === 'elevation-group' ? 'elevation-group' : job.input.endsWith('.glb') ? '3dtiles' : 'tiles'}.zip`)).send(zip.outputStream);
     }
     return reply.type('application/octet-stream').header('Content-Disposition', disposition(`${sourceBase}.mbtiles`)).header('Content-Length', (await stat(path)).size).send(createReadStream(path));
   });
@@ -784,17 +900,36 @@ export async function createApp(jobs = new Jobs()) {
   });
   app.get<{ Params: { id: string } }>('/api/jobs/:id/cog', async (req, reply) => {
     const { job, path } = artifact(req.params.id);
-    if (job.options.pipeline !== 'elevation' && job.options.pipeline !== 'scientific') throw new JobError('NOT_FOUND', 'This job has no COG.');
+    if (job.options.encoding || (job.options.pipeline !== 'elevation' && job.options.pipeline !== 'scientific')) throw new JobError('NOT_FOUND', 'This job has no COG.');
     return sendFileRange(reply, join(path, job.options.pipeline === 'scientific' ? 'scientific.tif' : 'elevation.tif'), 'image/tiff', req.headers.range);
   });
   app.get<{ Params: { id: string } }>('/api/jobs/:id/tilejson', async req => {
     const { job } = artifact(req.params.id);
-    if (!['terrain-rgb', 'terrarium'].includes(job.options.elevationOutput!)) throw new JobError('NOT_FOUND', 'This job has no terrain tiles.');
+    if (job.options.encoding) {
+      return { tilejson: '3.0.0', name: job.filename, scheme: 'xyz', tileSize: 256, minzoom: job.options.minZoom, maxzoom: job.options.maxZoom,
+        bounds: job.metadata?.bounds, tiles: [`${config.origin || requestPublicOrigin(req)}/api/jobs/${job.id}/tiles/{z}/{x}/{y}`],
+        raster_layers: job.metadata?.raster_layers };
+    }
+    if (!['terrain-rgb', 'terrarium'].includes(job.options.elevationOutput!)) throw new JobError('NOT_FOUND', 'This job has no terrain or encoded tiles.');
     return { tilejson: '3.0.0', name: job.filename, scheme: 'xyz', encoding: job.options.elevationOutput === 'terrarium' ? 'terrarium' : 'mapbox', tileSize: 256, minzoom: job.options.minZoom, maxzoom: job.options.maxZoom, bounds: job.metadata?.bounds, tiles: [`${config.origin || `${req.protocol}://${req.headers.host}`}/api/jobs/${job.id}/tiles/{z}/{x}/{y}`], height_reference: job.options.heightReference, nodata_display_height: job.options.terrainNoDataHeight };
   });
   app.get<{ Params: { id: string; '*': string } }>('/api/jobs/:id/3d/*', async (req, reply) => {
     const { job, path } = artifact(req.params.id);
     const name = req.params['*'];
+    if (job.options.model3dArchive) {
+      const mime = tilesetArchiveMime(name);
+      if (!mime) throw new JobError('NOT_FOUND', '3D Tiles file not found.');
+      const directory = await realpath(path).catch(() => undefined);
+      if (!directory) throw new JobError('NOT_FOUND', '3D Tiles file not found.');
+      const prefix = directory + sep;
+      const requested = resolve(directory, name);
+      if (!requested.startsWith(prefix)) throw new JobError('NOT_FOUND', '3D Tiles file not found.');
+      const file = await realpath(requested).catch(() => undefined);
+      if (!file || !file.startsWith(prefix)) throw new JobError('NOT_FOUND', '3D Tiles file not found.');
+      const stats = await stat(file).catch(() => undefined);
+      if (!stats?.isFile()) throw new JobError('NOT_FOUND', '3D Tiles file not found.');
+      return reply.type(mime).header('X-Content-Type-Options', 'nosniff').header('Content-Length', stats.size).send(createReadStream(file));
+    }
     if (!job.input.endsWith('.glb') || !/^(?:tileset\.json|model\.glb|tiles\/[a-z0-9-]+\.glb)$/.test(name)) throw new JobError('NOT_FOUND', '3D Tiles file not found.');
     const file = name === 'tileset.json' ? join(path, 'tileset.json') : name === 'model.glb' ? join(path, 'model.glb') : join(path, 'tiles', basename(name));
     try { return reply.type(name.endsWith('.glb') ? 'model/gltf-binary' : 'application/json').header('Content-Length', (await stat(file)).size).send(createReadStream(file)); }
@@ -822,7 +957,7 @@ export async function createApp(jobs = new Jobs()) {
       if (key === prefix || key.startsWith(prefix)) { try { tileDbCache.get(key)?.close(); } catch { /* ignore */ } tileDbCache.delete(key); }
     }
   };
-  const tileDbPath = (job: Job, outputPath: string) => job.options.pipeline === 'elevation' ? join(outputPath, 'terrain.mbtiles') : job.options.exportPmtiles ? join(outputPath, 'tiles.mbtiles') : outputPath;
+  const tileDbPath = (job: Job, outputPath: string) => job.options.pipeline === 'elevation' ? join(outputPath, 'terrain.mbtiles') : job.options.encoding || job.options.exportPmtiles ? join(outputPath, 'tiles.mbtiles') : outputPath;
   const tileMimeForFormat = (job: Job, format?: string) => {
     const effective = job.options.pipeline === 'elevation' || format === 'png' ? 'image/png' : format === 'pbf' ? 'application/vnd.mapbox-vector-tile' : format === 'webp' ? 'image/webp' : null;
     return effective ?? tileMime(job);
@@ -839,8 +974,8 @@ export async function createApp(jobs = new Jobs()) {
   const tileEtag = (scope: string, data: Buffer) => `"${createHash('sha1').update(scope).update(data).digest('hex').slice(0, 27)}"`;
   const sendTile = async (id: string, coords: string[], reply: import('fastify').FastifyReply) => {
     const { path, job } = artifact(id);
-    if (job.input.endsWith('.glb')) throw new JobError('NOT_FOUND', 'This job contains 3D Tiles.');
-    if ((job.options.pipeline === 'elevation' && !['terrain-rgb', 'terrarium'].includes(job.options.elevationOutput!)) || job.options.pipeline === 'scientific') throw new JobError('NOT_FOUND', 'This COG job has no PNG tiles.');
+    if (job.input.endsWith('.glb') || job.options.model3dArchive) throw new JobError('NOT_FOUND', 'This job contains 3D Tiles.');
+    if ((job.options.pipeline === 'elevation' && !['terrain-rgb', 'terrarium'].includes(job.options.elevationOutput!)) || (job.options.pipeline === 'scientific' && !job.options.encoding)) throw new JobError('NOT_FOUND', 'This COG job has no PNG tiles.');
     if (coords.some(s => !/^\d+$/.test(s))) throw new JobError('INVALID_INPUT', 'Invalid tile coordinates.');
     const [z, x, y] = coords.map(Number) as [number, number, number];
     if (!Number.isSafeInteger(z) || !Number.isSafeInteger(x) || !Number.isSafeInteger(y) || z > 22 || x >= 2 ** z || y >= 2 ** z) throw new JobError('INVALID_INPUT', 'Invalid tile coordinates.');
@@ -875,7 +1010,7 @@ export async function createApp(jobs = new Jobs()) {
         q.set(name, value);
       }
     }
-    if (job.input.endsWith('.glb') || job.options.pipeline === 'scientific' || (job.options.pipeline === 'elevation' && !['terrain-rgb', 'terrarium'].includes(job.options.elevationOutput!))) return fail('This job has no WMTS tiles.');
+    if (job.input.endsWith('.glb') || job.options.model3dArchive || job.options.pipeline === 'scientific' || (job.options.pipeline === 'elevation' && !['terrain-rgb', 'terrarium'].includes(job.options.elevationOutput!))) return fail('This job has no WMTS tiles.');
     for (const name of ['SERVICE', 'REQUEST']) if (!q.get(name)) return fail(`Missing ${name}.`, 'MissingParameterValue', name.toLowerCase());
     if (q.get('SERVICE')!.toUpperCase() !== 'WMTS') return fail('Use SERVICE=WMTS.', 'InvalidParameterValue', 'service');
     if (q.get('REQUEST')!.toLowerCase() === 'getcapabilities') {
@@ -1124,6 +1259,11 @@ export async function createApp(jobs = new Jobs()) {
     '/docs-playground.js': [join(root, 'web/docs-playground.js'), 'text/javascript; charset=utf-8'],
     '/app.js': [join(root, 'dist/web/app.js'), 'text/javascript'],
     '/icons.js': [join(root, 'dist/web/icons.js'), 'text/javascript'],
+    '/elevation-group.js': [join(root, 'dist/web/elevation-group.js'), 'text/javascript'],
+    '/encoded-form.js': [join(root, 'dist/web/encoded-form.js'), 'text/javascript'],
+    '/encoded-presets.js': [join(root, 'dist/encoded-presets.js'), 'text/javascript'],
+    '/encoded-preview.js': [join(root, 'dist/web/encoded-preview.js'), 'text/javascript'],
+    '/encoded-pixel.js': [join(root, 'dist/encoded-pixel.js'), 'text/javascript'],
     '/cog.js': [join(root, 'dist/web/cog.js'), 'text/javascript'],
     '/model3d.js': [join(root, 'dist/web/model3d.js'), 'text/javascript'],
     // Pure ESM helper (no DOM/bundler deps); ../benchmark.js from /app.js resolves here.
@@ -1137,6 +1277,9 @@ export async function createApp(jobs = new Jobs()) {
     '/tileo-logo.svg': [join(root, 'web/assets/tileo-logo.svg'), 'image/svg+xml'],
     '/tileo-logo-white.svg': [join(root, 'web/assets/tileo-logo-white.svg'), 'image/svg+xml'],
     '/tileo-social-card.jpg': [join(root, 'web/assets/tileo-social-card.jpg'), 'image/jpeg'],
+    '/draco-worker.js': [join(root, 'node_modules/@loaders.gl/draco/dist/draco-worker.js'), 'text/javascript'],
+    '/draco_wasm_wrapper.js': [join(root, 'node_modules/@loaders.gl/draco/dist/libs/draco_wasm_wrapper.js'), 'text/javascript'],
+    '/draco_decoder.wasm': [join(root, 'node_modules/@loaders.gl/draco/dist/libs/draco_decoder.wasm'), 'application/wasm'],
     '/maplibre-gl.mjs': [join(root, 'node_modules/maplibre-gl/dist/maplibre-gl.mjs'), 'text/javascript'],
     '/maplibre-gl-worker.mjs': [join(root, 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs'), 'text/javascript'],
     '/maplibre-gl-shared.mjs': [join(root, 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs'), 'text/javascript'],
