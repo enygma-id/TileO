@@ -2736,6 +2736,7 @@ details.ws-create-disclosure, details.ws-create-disclosure[open] {
   background: var(--surface-subtle);
 }
 .ws-measurement { padding: 6px 8px; border-radius: 6px; background: var(--accent-subtle); font-size: 12px; }
+.ws-import-help { margin: 0; color: var(--ink-secondary); font-size: 11px; line-height: 1.45; }
 
 .ws-layer {
   display: grid;

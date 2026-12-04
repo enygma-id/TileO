@@ -1,5 +1,5 @@
 import type { GeoJSONSource, Map as GLMap, MapMouseEvent } from 'maplibre-gl';
-import { equalPosition, MAX_AREA_VERTICES, type Position } from '../area-geometry.js';
+import { equalPosition, geometryBounds, MAX_AREA_VERTICES, type Position } from '../area-geometry.js';
 import { drawingGeometry, type Drawing, type DrawingGeometry, type Workspace } from '../workspace-document.js';
 import { iconElement } from './icons.js';
 import { createAreaMap } from './area-map.js';
@@ -249,6 +249,27 @@ export function drawingEditor(map: GLMap, doc: Workspace, root: HTMLElement, too
       const url=URL.createObjectURL(new Blob([JSON.stringify(single ? f : {type:'FeatureCollection',features},null,2)],{type:'application/geo+json'}));
       const a=node('a'); a.href=url; a.download=(single?f?.properties.name:doc.name)+'.geojson'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
     } catch(e){inform(String(e));}
+  }
+  function importGeometry(value: unknown, name: string, note: string, output: Drawing[]) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Each GeoJSON geometry must be an object.');
+    const geometry = value as Record<string, unknown>;
+    const add = (part: unknown, suffix = '') => {
+      const parsed = drawingGeometry(part);
+      output.push({ type: 'Feature', id: crypto.randomUUID(), geometry: parsed, properties: { name: (name + suffix).slice(0, 160), note } });
+    };
+    if (geometry.crs != null) throw new Error('Export the GeoJSON in WGS 84 without a custom CRS.');
+    if (geometry.type === 'GeometryCollection') {
+      if (!Array.isArray(geometry.geometries) || !geometry.geometries.length) throw new Error('A GeometryCollection needs at least one geometry.');
+      geometry.geometries.forEach((part, index) => importGeometry(part, `${name} · ${index + 1}`, note, output));
+    } else if (geometry.type === 'MultiPoint') {
+      if (!Array.isArray(geometry.coordinates) || !geometry.coordinates.length) throw new Error('A MultiPoint needs at least one position.');
+      geometry.coordinates.forEach((coordinates, index) => add({ type: 'Point', coordinates }, ` · ${index + 1}`));
+    } else if (geometry.type === 'MultiLineString') {
+      if (!Array.isArray(geometry.coordinates) || !geometry.coordinates.length) throw new Error('A MultiLineString needs at least one line.');
+      geometry.coordinates.forEach((coordinates, index) => add({ type: 'LineString', coordinates }, ` · ${index + 1}`));
+    } else {
+      add(value);
+    }
   }
   function toolButton(label: string, icon: string, run: () => void, compact = false) {
     const button = action(label, run);
@@ -579,13 +600,33 @@ export function drawingEditor(map: GLMap, doc: Workspace, root: HTMLElement, too
         if(input.size>2*1024*1024)throw new Error('Choose a file up to 2 MiB.');
         const data=JSON.parse(await input.text());
         const records=data.type==='FeatureCollection'?data.features:[data];
-        if(!Array.isArray(records)||!records.length||records.length+doc.features.length>250)throw new Error('Use 1–250 drawings per workspace.');
-        const added:Drawing[]=records.map((r,i)=>({type:'Feature',id:crypto.randomUUID(),geometry:drawingGeometry(r.type==='Feature'?r.geometry:r),
-          properties:{name:String(r.properties?.name||'Drawing '+(i+1)).slice(0,160),note:String(r.properties?.note??'').slice(0,4000)}}));
-        remember();measurement=undefined;doc.features.push(...added);selected=added[0]!.id;vertex=-1;render();inform('GeoJSON imported.');
-      }catch(e){inform(String(e));}
+        if(!Array.isArray(records)||!records.length)throw new Error('This file contains no GeoJSON features.');
+        if(data.crs != null)throw new Error('Export the GeoJSON in WGS 84 without a custom CRS.');
+        const added:Drawing[]=[];
+        records.forEach((record, index) => {
+          if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error(`Feature ${index + 1} is not a GeoJSON object.`);
+          const feature = record as Record<string, unknown>;
+          const isFeature = feature.type === 'Feature';
+          if (data.type === 'FeatureCollection' && !isFeature) throw new Error(`Item ${index + 1} in a FeatureCollection is not a Feature.`);
+          const properties = isFeature && feature.properties && typeof feature.properties === 'object' && !Array.isArray(feature.properties)
+            ? feature.properties as Record<string, unknown> : {};
+          const label = typeof properties.name === 'string' && properties.name.trim() ? properties.name.trim() : `Drawing ${index + 1}`;
+          const note = typeof properties.note === 'string' ? properties.note.slice(0, 4000) : '';
+          importGeometry(isFeature ? feature.geometry : feature, label, note, added);
+        });
+        if(!added.length||added.length+doc.features.length>250)throw new Error(`This import would exceed the 250 drawings per workspace limit (${doc.features.length} already present).`);
+        remember();measurement=undefined;doc.features.push(...added);selected=added[0]!.id;vertex=-1;render();
+        const positions = added.flatMap(drawing => drawingPaths(drawing.geometry).flat());
+        const bounds = geometryBounds(positions);
+        if (bounds[0] === bounds[2] && bounds[1] === bounds[3]) map.easeTo({ center: [bounds[0], bounds[1]], zoom: Math.max(map.getZoom(), 14), duration: 450 });
+        else map.fitBounds([[bounds[0], bounds[1]], [bounds[2], bounds[3]]], { padding: 72, maxZoom: 16, duration: 450 });
+        inform(`Imported ${added.length} ${added.length === 1 ? 'drawing' : 'drawings'} from ${input.name}; map zoomed to the imported features. Save the workspace to keep the changes.`);
+      }catch(e){inform(`GeoJSON import failed: ${e instanceof Error ? e.message : String(e)}`);}
+      finally { file.value = ''; }
     };
-    root.append(field('Import GeoJSON',file),action('Download all GeoJSON',()=>download(false),!doc.features.length));
+    const importHelp = node('p', 'Import WGS 84 GeoJSON as editable workspace drawings. Supported types are Point, MultiPoint, LineString, MultiLineString, Polygon, MultiPolygon and GeometryCollection. The map zooms to imported features.');
+    importHelp.className = 'ws-import-help';
+    root.append(field('Import GeoJSON',file),importHelp,action('Download all GeoJSON',()=>download(false),!doc.features.length));
     drawMap();
   }
   render();
