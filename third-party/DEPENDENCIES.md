@@ -2,7 +2,7 @@
 
 This inventory is generated from the committed `package-lock.json` and `third-party/MANIFEST.json`. It lists **284 non-root entries** (direct, transitive, development and platform-optional packages).
 
-- `package-lock.json` SHA-256: `24171857654a10cccfe9206ba1f6c4df5a9829870953e7e03cd5cba9aed88448`
+- `package-lock.json` SHA-256: `6e44ffca1f8a64f05d732511144f641906b068b77d565bc9e1551f944c10cbfa`
 - Runtime entries: **222** · runtime-optional: **5** · development: **57**
 - Notice evidence: **248** verified from exact upstream tarballs · **36** metadata-only · **0** failed
 - Verification date: 2026-12-04 (scripts/verify-npm-notices.js@1)
@@ -209,8 +209,8 @@ This inventory is generated from the committed `package-lock.json` and `third-pa
 | `fast-json-stringify` | 7.1.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `fast-querystring` | 1.1.2 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `fast-uri` | 4.2.3 | `BSD-3-Clause` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
-| `fast-xml-builder` | 1.3.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
-| `fast-xml-parser` | 5.12.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
+| `fast-xml-builder` | 1.3.2 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
+| `fast-xml-parser` | 5.12.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `fastify` | 5.12.8 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `fastify-plugin` | 6.0.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `fastq` | 1.20.3 | `ISC` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
@@ -306,7 +306,7 @@ This inventory is generated from the committed `package-lock.json` and `third-pa
 | `vt-pbf/node_modules/pbf` | 3.3.0 | `BSD-3-Clause` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `web-worker` | 1.5.0 | `Apache-2.0` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `wkt-parser` | 1.9.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
-| `xml-naming` | 0.3.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
+| `xml-naming` | 0.3.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `xml-utils` | 1.10.2 | `CC0-1.0` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `yauzl` | 3.4.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `yazl` | 3.3.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
