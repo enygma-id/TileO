@@ -5,6 +5,7 @@
 // draft groups with preview, coverage, BBOX subsets, revise and reprocess.
 // Kept independent of app.ts; the host passes a small context.
 import { iconElement } from './icons.js';
+import { createElevationAreaPanel } from './elevation-area.js';
 
 type Kind = 'dem' | 'dsm' | 'dtm';
 const KINDS: Kind[] = ['dem', 'dsm', 'dtm'];
@@ -50,7 +51,7 @@ interface ImportState { label: string; total: number; finished: number; failed: 
 interface Layer { kind: Kind; sourceCount: number; fileIds: string[]; bounds: number[]; width: number; height: number; resolution: number[]; crs: { horizontal: string }; unit: string; heightReference: string; verticalDatum: string | null; noData: unknown; scale: number; offset: number; minimum?: number; maximum?: number; validPercent?: number; coverageRatio: number; links: { subset: string; cog: string; tiles?: string }; preview?: { crsWkt?: string; geoTransform?: number[] }; terrainZoom?: { min: number; max: number } | null }
 interface TileOutput { jobId: string; kind: Kind; format: 'terrain-rgb' | 'terrarium'; minZoom: number; maxZoom: number; pmtiles: boolean; terrainNoDataHeight: number; status: string; stage: string; progress: number; code: string | null; error: string | null; links: { tiles: string; tilejson: string; mbtiles: string; pmtiles?: string } }
 interface ManifestLayer { fileIds: string[]; unit?: string; heightReference?: string; verticalDatum?: string }
-interface Group {
+export interface Group {
   groupId: string; name: string; status: string; kinds: Kind[]; fileCount: number; readyFiles: number; heldFiles?: number; jobId: string | null; expiresAt: string | null; importing?: ImportState | null; preview?: DraftPreview | null;
   revision?: number; revisionOf?: { groupId: string; name: string | null } | null; supersededBy?: { groupId: string; name: string; revision: number } | null;
   job: { status: string; stage: string; progress: number; code: string | null; error: string | null } | null;
@@ -65,7 +66,10 @@ export interface ElevationGroupContext {
   api: (path: string, init?: RequestInit) => Promise<Response>;
   notice: (message: string) => void;
   getMap: () => MapLike | undefined;
+  showTilePreview: () => boolean;
   readOnly: () => boolean;
+  refreshResults: () => Promise<void>;
+  addWorkspace: (group: Group) => void;
   /** Opens a COG in the host's elevation preview; `job` is a preview-only descriptor. */
   previewCog?: (job: PreviewJob, url: string) => Promise<void>;
   /** Opens a regular TileO job (for example terrain tiles built from a group layer) in the host preview. */
@@ -191,21 +195,16 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
   const nameInput = host.querySelector<HTMLInputElement>('#eg-name')!;
   const picker = host.querySelector<HTMLInputElement>('#eg-files')!;
   const drop = host.querySelector<HTMLElement>('#eg-drop')!;
-  const count = panel.querySelector<HTMLElement>('#eg-count')!;
-  const pagination = panel.querySelector<HTMLElement>('#eg-pagination')!;
-  const pageLabel = panel.querySelector<HTMLElement>('#eg-page')!;
-  const previous = panel.querySelector<HTMLButtonElement>('#eg-prev')!;
-  const nextPage = panel.querySelector<HTMLButtonElement>('#eg-next')!;
-  const pageSize = 50;
-  let groupPage = 1;
-  let listRequest = 0;
   let draft: Draft | undefined;
   let groups: Group[] = [];
   const openSubset = new Set<string>();
+  let openArea: { id: string; panel: ReturnType<typeof createElevationAreaPanel> } | undefined;
   const openTiles = new Set<string>();
+  // Terrain tile settings survive the list re-render that runs on every poll.
+  const tilesValues = new Map<string, { format: string; min: string; max: string; noData: string; pmtiles: boolean }>();
   const prepForms = new Map<string, Record<string, string>>();
   const details = new Map<string, Group>();
-  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+
   let lastSignature = '';
 
   // ---- Create tiles → Upload file → Elevation group switch ----------------------
@@ -338,7 +337,7 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
   async function ensureDraft(name: string) {
     if (draft) return draft;
     const group = await (await ctx.api('/api/elevation-groups', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.slice(0, 100), files: [] }) })).json() as Group;
-    groupPage = 1;
+
     draft = { groupId: group.groupId, name: group.name, revision: 1, revisionOf: null, declarations: declarationsFor(), prepOpen: new Set(), rows: [] };
     nameInput.value = '';
     renderComposer(); void refreshList();
@@ -811,7 +810,9 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
     const s3 = button('S3 / MinIO', 'cloud'); s3.title = 'Import every GeoTIFF under an S3 or MinIO prefix into this draft';
     s3.onclick = () => { d.s3Open = !d.s3Open; renderComposer(); };
     const coverage = button('Coverage', 'map-location-dot');
-    coverage.onclick = () => showFootprints(d.rows.filter(row => row.inspection).map(row => ({ bounds: row.inspection!.bounds, kind: row.kind, label: row.filename })));
+    coverage.onclick = () => {
+      if (ctx.showTilePreview()) showFootprints(d.rows.filter(row => row.inspection).map(row => ({ bounds: row.inspection!.bounds, kind: row.kind, label: row.filename })));
+    };
     const publish = button('Publish group', 'cloud-arrow-up', 'eg-btn eg-publish');
     const busy = !!d.importing || !!d.transfer || d.rows.some(row => row.state === 'UPLOADING' || row.state === 'PREPARING');
     publish.disabled = busy || !d.plan?.ok || !d.rows.length;
@@ -821,7 +822,7 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
       try {
         await ctx.api(`/api/elevation-groups/${d.groupId}/publish`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(manifest(d)) });
         ctx.notice(`Publishing ${d.name}: one COG per elevation kind. Follow it under Elevation groups.`);
-        groupPage = 1; draft = undefined; renderComposer(); await refreshList();
+         draft = undefined; renderComposer(); await refreshList();
         panel!.scrollIntoView({ behavior: 'smooth', block: 'start' });
       } catch (error) { ctx.notice(error instanceof Error ? error.message : String(error)); publish.disabled = false; void checkPlan(); }
     };
@@ -846,7 +847,7 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
     try {
       const response = await ctx.api(`/api/elevation-groups/${group.groupId}/revise`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(publishNow ? { publish: true } : {}) });
       const created = await response.json() as Group;
-      groupPage = 1;
+
       await refreshList();
       if (publishNow) ctx.notice(`Reprocessing “${group.name}” as “${created.name}”. The current version stays available until you delete it.`);
       else { await resumeDraft(created.groupId); ctx.notice(`“${created.name}” is a draft copy of “${group.name}”: add files, prepare them or change the order, then publish.`); }
@@ -946,7 +947,12 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
       let total = 0; for (let z = lo; z <= hi; z++) total += tilesAt(layer.bounds, z);
       summary.textContent = `≈ ${total.toLocaleString()} tiles (256 px, lossless PNG, EPSG:3857). Native resolution reaches zoom ${zoom.max}; NoData pixels are filled with the display height (the COG keeps them empty). ${layer.heightReference}${layer.verticalDatum ? ` (${layer.verticalDatum})` : ''} heights in ${layer.unit === 'ft' ? 'feet, converted to meters' : 'meters'}; no datum conversion.`;
     };
-    for (const input of [minZoom, maxZoom]) input.addEventListener('input', describe);
+    const saved = tilesValues.get(key);
+    if (saved) { format.value = saved.format; minZoom.value = saved.min; maxZoom.value = saved.max; noData.value = saved.noData; pmtiles.checked = saved.pmtiles; }
+    const remember = () => tilesValues.set(key, { format: format.value, min: minZoom.value, max: maxZoom.value, noData: noData.value, pmtiles: pmtiles.checked });
+    for (const input of [minZoom, maxZoom, noData]) input.addEventListener('input', () => { remember(); describe(); });
+    for (const input of [format, pmtiles]) input.addEventListener('change', remember);
+    queueMicrotask(describe);
     const create = button('Create tiles', 'layer-group', 'eg-btn eg-publish');
     create.onclick = async () => {
       create.disabled = true;
@@ -954,7 +960,7 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
         const response = await ctx.api(`/api/elevation-groups/${group.groupId}/layers/${layer.kind}/tiles`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ output: format.value, minZoom: Number(minZoom.value), maxZoom: Number(maxZoom.value), terrainNoDataHeight: Number(noData.value || 0), exportPmtiles: pmtiles.checked }) });
         const result = await response.json() as { estimatedTiles: number };
         ctx.notice(`Building ${result.estimatedTiles.toLocaleString()} ${format.value === 'terrarium' ? 'Terrarium' : 'Terrain-RGB'} tiles from ${group.name} · ${KIND_LABEL[layer.kind]}.`);
-        openTiles.delete(key); lastSignature = ''; await refreshList();
+        openTiles.delete(key); tilesValues.delete(key); lastSignature = ''; await refreshList();
       } catch (error) { ctx.notice(error instanceof Error ? error.message : String(error)); create.disabled = false; }
     };
     const grid = el('div', 'eg-subset-grid');
@@ -1039,16 +1045,28 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
   function renderList() {
     const editing = host!.hidden ? undefined : draft?.groupId;
     const visibleGroups = groups.filter(group => group.status !== 'DRAFT' || group.groupId !== editing);
-    count.textContent = String(visibleGroups.length);
+    if (openArea && !visibleGroups.some(group => group.groupId === openArea?.id && group.status === 'READY')) {
+      openArea.panel.close();
+      openArea = undefined;
+    }
+
     list.replaceChildren();
-    if (!groups.length) { list.append(el('p', 'empty', 'No elevation groups yet. Use Create tiles → Elevation group to combine several GeoTIFF tiles.')); return; }
-    if (!visibleGroups.length) { list.append(el('p', 'empty', 'The current draft is open in Create tiles.')); return; }
     for (const group of visibleGroups) {
-      const card = el('article', 'job eg-group');
+      const card = el('article', 'job eg-group'); card.style.order = String(resultOrder.get(group.groupId) ?? 0);
       const head = el('div', 'job-head');
-      const name = el('strong', '', group.name); name.title = group.name;
-      const badge = el('span', `badge ${statusClass[group.status] ?? 'QUEUED'}`, group.status);
-      head.append(name, badge); card.append(head);
+      const category = el('div', 'eg-group-category');
+      category.append(el('span', 'eg-chip', 'Elevation Group'),
+        el('span', `badge ${statusClass[group.status] ?? 'QUEUED'}`, group.status));
+      const name = el('strong', '', group.name);
+      name.title = group.name;
+      const title = el('div', 'job-title');
+      const copyName = button('', 'copy', 'job-copy icon-only');
+      copyName.title = 'Copy name';
+      copyName.setAttribute('aria-label', 'Copy name');
+      copyName.onclick = () => void ctx.copyJobValue(group.name, 'Name');
+      title.append(name, copyName);
+      head.append(category, title);
+      card.append(head);
       const chips = el('div', 'eg-chips');
       for (const kind of group.kinds) { const chip = el('span', `eg-chip eg-chip-${kind}`, KIND_LABEL[kind]); chips.append(chip); }
       if ((group.revision ?? 1) > 1) chips.append(el('span', 'eg-chip', `rev ${group.revision}`));
@@ -1086,6 +1104,14 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
         }
         card.append(summary);
       }
+      if (group.jobId && group.job) {
+        const publication = el('details', 'eg-aoi-section');
+        const log = button('View publication log', 'file-lines');
+        const jobId = group.jobId;
+        log.onclick = () => void ctx.viewJobLog(jobId).catch(error => ctx.notice(String(error)));
+        publication.append(el('summary', '', 'Publication job · ' + group.job.status), el('code', '', jobId), log);
+        card.append(publication);
+      }
       if (group.outputs?.length) card.append(outputsList(group));
       // Primary actions stay visible; everything else is under More.
       const tools = el('div', 'eg-actions');
@@ -1094,12 +1120,38 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
       if (statusText[group.status] && !(group.job && ['QUEUED', 'RUNNING'].includes(group.job.status))) card.append(el('p', 'eg-status-line', statusText[group.status]!));
       if (group.status === 'DRAFT') { const resume = button('Continue editing', 'arrow-right', 'eg-btn eg-publish eg-primary'); resume.onclick = () => void resumeDraft(group.groupId).catch(error => ctx.notice(String(error))); tools.append(resume); }
       if (group.status === 'READY') {
-        const subset = button(openSubset.has(group.groupId) ? 'Hide subset' : 'BBOX subset', 'crosshairs');
-        subset.onclick = async () => { if (openSubset.has(group.groupId)) openSubset.delete(group.groupId); else { openSubset.add(group.groupId); await loadDetail(group.groupId); } lastSignature = ''; renderList(); };
-        tools.append(subset);
+        const bboxOpen = openSubset.has(group.groupId), areaOpen = openArea?.id === group.groupId;
+        const subset = button(bboxOpen ? 'Hide subset' : 'BBOX subset', 'crosshairs');
+        subset.setAttribute('aria-expanded', String(bboxOpen));
+        subset.onclick = async () => {
+          if (!bboxOpen && !ctx.showTilePreview()) return;
+          try {
+            if (!bboxOpen) await loadDetail(group.groupId);
+            openArea?.panel.close(); openArea = undefined;
+            openSubset.clear(); if (ctx.getMap()) showBbox(null);
+            if (!bboxOpen) openSubset.add(group.groupId);
+            lastSignature = ''; renderList();
+          } catch (error) { ctx.notice(String(error)); }
+        };
+        const area = button(areaOpen ? 'Hide Area of Interest' : 'Area of Interest', 'crosshairs');
+        area.setAttribute('aria-expanded', String(areaOpen));
+        area.onclick = async () => {
+          if (!areaOpen && !ctx.showTilePreview()) return;
+          try {
+            const detail = areaOpen ? undefined : details.get(group.groupId) ?? await loadDetail(group.groupId);
+            openArea?.panel.close(); openArea = undefined;
+            openSubset.clear(); if (ctx.getMap()) showBbox(null);
+            if (detail) openArea = { id: group.groupId, panel: createElevationAreaPanel(detail, ctx) };
+            lastSignature = ''; renderList();
+          } catch (error) { ctx.notice(String(error)); }
+        };
+        const workspace = button('Add to workspace', 'plus');
+        workspace.onclick = () => ctx.addWorkspace(group);
+        tools.append(workspace, subset, area);
         const map = button('Show coverage', 'map-location-dot');
         map.onclick = async () => {
-          const detail = details.get(group.groupId) ?? await loadDetail(group.groupId);
+          if (!ctx.showTilePreview()) return;
+          const detail = await loadDetail(group.groupId);
           const footprints = (detail.files ?? []).filter(file => file.inspection).map(file => ({ bounds: file.inspection!.bounds, kind: KINDS.find(kind => detail.layers?.[kind]?.fileIds.includes(file.fileId)) ?? 'dem', label: file.filename }));
           showFootprints(footprints);
         };
@@ -1129,42 +1181,30 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
       }
       if (menu.length) tools.append(moreMenu(menu, 'More group actions'));
       card.append(tools);
+      const identity = el('div', 'job-identity');
+      const id = el('code', '', group.groupId);
+      id.title = group.groupId;
+      const copyId = button('Copy ID', 'copy', 'job-copy');
+      copyId.onclick = () => void ctx.copyJobValue(group.groupId, 'Group ID');
+      identity.append(id, copyId);
+      card.append(identity);
       if (group.status === 'READY' && openSubset.has(group.groupId) && details.has(group.groupId)) card.append(subsetTool(details.get(group.groupId)!));
+      if (openArea?.id === group.groupId) card.append(openArea.panel.root);
       list.append(card);
     }
   }
-  async function refreshList(): Promise<void> {
-    clearTimeout(pollTimer);
-    const request = ++listRequest;
-    try {
-      const response = await ctx.api(`/api/elevation-groups?page=${groupPage}&pageSize=${pageSize}`);
-      const { groups: next, total } = await response.json() as { groups: Group[]; total: number };
-      if (request !== listRequest) return;
-      const pages = Math.max(1, Math.ceil(total / pageSize));
-      if (groupPage > pages) { groupPage = pages; return refreshList(); }
-      // Fetch details once a group becomes ready so the layer summary can render.
-      for (const group of next) if (group.status === 'READY' && details.get(group.groupId)?.status !== 'READY') await loadDetail(group.groupId).catch(() => undefined);
-      if (request !== listRequest) return;
-      groups = next;
-      pagination.hidden = pages === 1;
-      pageLabel.textContent = `Page ${groupPage} of ${pages}`;
-      previous.disabled = groupPage === 1;
-      nextPage.disabled = groupPage === pages;
-      const signature = JSON.stringify(next) + [...openSubset].join(',') + [...openTiles].join(',');
-      if (signature !== lastSignature) { lastSignature = signature; renderList(); }
-    } catch { /* the main console surfaces connectivity and sign-in errors */ }
-    if (request !== listRequest) return;
-    const active = groups.some(group => ['QUEUED', 'PUBLISHING'].includes(group.status) || group.outputs?.some(output => ['QUEUED', 'RUNNING'].includes(output.status)));
-    pollTimer = setTimeout(() => void refreshList(), active ? 2500 : 15000);
+  const refreshList = () => ctx.refreshResults();
+  let resultOrder = new Map<string,number>();
+  function setResults(next: Group[], order: Map<string,number>) {
+    const signature = JSON.stringify([next, [...order]]);
+    if (signature === lastSignature) return;
+    groups = next;
+    resultOrder = order;
+    details.clear();
+    for (const group of next) details.set(group.groupId, group);
+    lastSignature = signature;
+    renderList();
   }
-  function changeGroupPage(step: number) {
-    groupPage += step;
-    previous.disabled = nextPage.disabled = true;
-    void refreshList();
-  }
-  previous.onclick = () => changeGroupPage(-1);
-  nextPage.onclick = () => changeGroupPage(1);
-
   // ---- Entry points ----------------------------------------------------------
   const datalist = el('datalist'); datalist.id = 'eg-datums';
   for (const name of DATUMS) { const option = el('option'); option.value = name; datalist.append(option); }
@@ -1188,6 +1228,5 @@ export function initElevationGroups(ctx: ElevationGroupContext) {
     target.addEventListener('dragleave', () => target.classList.remove('eg-dragging'));
     target.addEventListener('drop', event => { event.preventDefault(); event.stopPropagation(); target.classList.remove('eg-dragging'); void droppedSources(event.dataTransfer?.items, event.dataTransfer?.files).then(begin, error => ctx.notice(String(error))); });
   }
-  void refreshList();
-  return { refresh: refreshList, open: openCreate };
+  return { setResults, open: openCreate };
 }

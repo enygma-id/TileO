@@ -49,11 +49,11 @@ test('encoded preview uses TileJSON units and does not blend packed bytes or NoD
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/api/status', route => route.fulfill({ json: { version: 'test', workerOnline: true, tools: {}, freeBytes: 0, basemapUrl: '' } }));
-  await page.route('**/api/jobs', route => route.fulfill({ json: fixtures.map(fixture => ({
+  await page.route('**/api/processed-results?**', route => route.fulfill({ json: {page:1,pageSize:6,total:fixtures.length,items:fixtures.map(fixture => ({type:'job',id:fixture.id,item:{
     id: fixture.id, filename: fixture.filename, status: 'SUCCEEDED', stage: 'Completed', size: fixture.png.length, attempt: 1,
     created: '2026-01-01T00:00:00Z', metadata: { kind: 'encoded-raster', bounds: fixture.bounds },
     options: { pipeline: 'scientific', scientificOutput: 'encoded-tiles', minZoom: 0, maxZoom: 0 },
-  })) }));
+  }}))} }));
   for (const fixture of fixtures) {
     await page.route(`**/api/jobs/${fixture.id}/tilejson`, route => route.fulfill({ json: {
       scheme: 'xyz', tileSize: size, minzoom: 0, maxzoom: 0, bounds: fixture.bounds,

@@ -332,6 +332,19 @@ test('elevation groups: upload, priority mosaics, verified COGs and BBOX subsets
     assert.equal(terrainJob.metadata?.format, 'terrarium'); assert.deepEqual((terrainJob.metadata?.group as any).groupId, r1.groupId);
     const withOutput = (await json('GET', `/api/elevation-groups/${r1.groupId}`)).json();
     assert.equal(withOutput.outputs.length, 1); assert.equal(withOutput.outputs[0].status, 'SUCCEEDED'); assert.equal(withOutput.outputs[0].kind, 'dtm');
+    // Processed results: a search that matches a derived job shows its group once, and job-only views omit both.
+    const search = async (query: string) => (await json('GET', `/api/processed-results?${query}`)).json() as { total: number; items: { id: string; type: string }[] };
+    const byDerived = await search(`q=${terrainJobId}`);
+    assert.deepEqual(byDerived.items.map(item => [item.type, item.id]), [['group', r1.groupId]], 'derived job search returns its group once');
+    const byGroupId = await search(`q=${r1.groupId}`);
+    assert.equal(byGroupId.items.filter(item => item.id === r1.groupId).length, 1, 'group search returns the group once');
+    assert.ok(!(await search('type=job')).items.some(item => item.id === terrainJobId), 'group-owned jobs are not listed as separate results');
+    assert.equal(byDerived.total, 1, 'the search total counts the group once');
+    const secondPage = await search(`q=${terrainJobId}&pageSize=1&page=2`);
+    assert.equal(secondPage.items.length, 0, 'a page past the single group is empty');
+    // Group-owned jobs are renamed and downloaded through their group.
+    assert.equal((await json('PATCH', `/api/jobs/${terrainJobId}`, { projectName: 'Terrain' })).statusCode, 409);
+    assert.equal((await json('GET', `/api/jobs/${terrainJobId}/raw`)).statusCode, 409);
     const tilejson = (await json('GET', `/api/jobs/${terrainJobId}/tilejson`)).json();
     const [w, s, e, n] = tilejson.bounds as [number, number, number, number];
     const lon = (w + e) / 2, lat = (s + n) / 2, z = 14;

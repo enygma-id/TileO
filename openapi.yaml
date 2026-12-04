@@ -253,6 +253,119 @@ paths:
               schema: { $ref: '#/components/schemas/Job' }
         '400': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/Error' }
+  /api/processed-results:
+    get:
+      tags: [Processed jobs]
+      summary: Search standalone jobs and elevation groups
+      description: A matching publication or derived job returns its parent once. Results are ordered by creation time and ID, newest first.
+      parameters:
+        - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
+        - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { in: query, name: q, schema: { type: string, maxLength: 256 } }
+        - { in: query, name: type, schema: { type: string, enum: [job, group] } }
+        - { in: query, name: status, schema: { type: string, enum: [DRAFT, QUEUED, RUNNING, PUBLISHING, READY, SUCCEEDED, FAILED, CANCELLED] } }
+      responses:
+        '200':
+          description: Matching catalog page
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  page: { type: integer }
+                  pageSize: { type: integer }
+                  total: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        type: { type: string, enum: [job, group] }
+                        item:
+                          oneOf:
+                            - { $ref: '#/components/schemas/Job' }
+                            - { $ref: '#/components/schemas/ElevationGroup' }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/workspaces:
+    get:
+      tags: [Workspaces]
+      summary: List saved workspaces
+      parameters:
+        - { in: query, name: q, schema: { type: string, maxLength: 256 }, description: Case-insensitive workspace name or ID }
+        - { in: query, name: filter, schema: { type: string, enum: [all, layers, drawings, empty] } }
+        - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
+        - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200': { description: "Workspaces with id, revision, updated, name, layerCount and featureCount. Requests with query parameters include page, pageSize and total." }
+        '400': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [Workspaces]
+      summary: Create a workspace with optional initial layers and drawings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Workspace' }
+            example: { name: Survey }
+      responses:
+        '201': { description: Stored workspace including id and revision }
+        '400': { $ref: '#/components/responses/Error' }
+  /api/workspaces/buffer:
+    post:
+      tags: [Workspaces]
+      summary: Calculate a buffer around a WGS84 point or line
+      description: Returns an area geometry without changing the workspace. Line vertices must lie within 250 km of the center of their bounding box.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [geometry, distanceMeters]
+              properties:
+                geometry: { type: object, description: WGS84 GeoJSON Point or LineString }
+                distanceMeters: { type: number, minimum: 1, maximum: 100000 }
+            example:
+              geometry: { type: Point, coordinates: [106.82, -6.18] }
+              distanceMeters: 50
+      responses:
+        '200': { description: Object containing a GeoJSON Polygon or MultiPolygon geometry }
+        '400': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /api/workspaces/{id}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Workspaces]
+      summary: Read a workspace including its drawings and camera
+      responses:
+        '200':
+          description: Workspace document
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Workspace' }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      tags: [Workspaces]
+      summary: Replace a workspace using its current revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/Workspace' }
+                - { type: object, required: [revision, features, layers] }
+      responses:
+        '200': { description: Updated workspace with incremented revision }
+        '409': { description: A concurrent edit has already saved another revision }
+    delete:
+      tags: [Workspaces]
+      summary: Delete a workspace and its drawings
+      responses:
+        '204': { description: Workspace removed. Source jobs and groups remain available. }
   /api/jobs:
     get:
       tags: [Conversion jobs]
@@ -367,6 +480,43 @@ paths:
       responses:
         '200': { description: Deleted }
         '400': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [Conversion jobs]
+      summary: Rename a job's display name
+      description: Changes only `projectName`. The source filename, ID and files stay the same. Send null or an empty string to show the filename again. Elevation-group jobs return 409 GROUP_OWNED_JOB; rename the group instead. Disabled on the production instance.
+      parameters: [{ $ref: '#/components/parameters/JobId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [projectName]
+              properties:
+                projectName: { type: [string, 'null'], maxLength: 100, description: Single-line display name, or null to clear }
+      responses:
+        '200':
+          description: Updated job
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /api/jobs/{id}/raw:
+    get:
+      tags: [Source previews]
+      summary: Download the raw input of a job
+      description: Streams the untouched input of any job as an attachment, whatever its status. Uploads are read from the server's input folder; S3 and URL sources are fetched again from their origin, so the object must still be reachable. Supports HTTP Range. Elevation-group jobs return 409 GROUP_OWNED_JOB; download their sources from the group.
+      parameters:
+        - { $ref: '#/components/parameters/JobId' }
+        - { in: header, name: Range, schema: { type: string, example: 'bytes=0-16383' } }
+      responses:
+        '200': { description: Original input bytes, sent as application/octet-stream with Content-Disposition attachment }
+        '206': { description: Requested byte range }
+        '409': { $ref: '#/components/responses/Error' }
+        '416': { description: Invalid or unsatisfiable range }
+        '404': { $ref: '#/components/responses/Error' }
   /api/jobs/{id}/cancel:
     post:
       tags: [Conversion jobs]
@@ -970,6 +1120,188 @@ paths:
         '413': { description: 'The requested grid exceeds the size limits (SUBSET_TOO_LARGE).' }
         '429': { description: 'Subset capacity is full (SUBSET_BUSY). Retry shortly.' }
         '504': { description: 'The subset exceeded its time limit (SUBSET_TIMEOUT).' }
+    post:
+      tags: [Elevation groups]
+      summary: Download a GeoTIFF clipped to a polygon
+      description: Samples the same full resolution grid as BBOX subset and masks cells outside the polygon or its holes.
+      parameters:
+        - { $ref: '#/components/parameters/GroupId' }
+        - { $ref: '#/components/parameters/ElevationKind' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ElevationAreaGrid' }
+      responses:
+        '200': { description: Masked elevation raster, content: { image/tiff: { schema: { type: string, format: binary } } } }
+        '204': { description: The area has no valid samples. }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/areas:
+    parameters:
+      - { $ref: '#/components/parameters/GroupId' }
+    get:
+      tags: [Elevation groups]
+      summary: List the saved areas of a group
+      responses:
+        '200':
+          description: Saved areas
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [areas]
+                properties:
+                  areas: { type: array, items: { $ref: '#/components/schemas/SavedElevationArea' } }
+        '404': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [Elevation groups]
+      summary: Save a new area
+      requestBody:
+        $ref: '#/components/requestBodies/ElevationArea'
+      responses:
+        '201': { $ref: '#/components/responses/SavedElevationArea' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/areas/{areaId}:
+    parameters:
+      - { $ref: '#/components/parameters/GroupId' }
+      - { in: path, name: areaId, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Elevation groups]
+      summary: Replace the name and geometry of a saved area
+      requestBody:
+        $ref: '#/components/requestBodies/ElevationArea'
+      responses:
+        '200': { $ref: '#/components/responses/SavedElevationArea' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Elevation groups]
+      summary: Delete a saved area
+      responses:
+        '204': { description: Deleted. }
+        '404': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/area-analysis:
+    post:
+      tags: [Elevation groups]
+      summary: Calculate polygon statistics or download ZIP or DSM minus DTM
+      description: |
+        The ZIP includes GeoJSON, a manifest and one GeoTIFF per selected kind with valid data.
+        Difference requires aligned source grids and matching units and vertical references.
+      parameters:
+        - { $ref: '#/components/parameters/GroupId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/ElevationAreaGrid' }
+                - type: object
+                  properties:
+                    mode: { type: string, enum: [statistics, bundle, difference], default: statistics }
+                    kinds:
+                      description: Required for statistics and bundle modes.
+                      type: array
+                      items: { type: string, enum: [dem, dsm, dtm] }
+                      minItems: 1
+                      maxItems: 3
+                      uniqueItems: true
+      responses:
+        '200':
+          description: Statistics, ZIP bundle, or difference raster.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  groupId: { type: string, format: uuid }
+                  bbox: { type: array, items: { type: number }, minItems: 4, maxItems: 4 }
+                  grid: { $ref: '#/components/schemas/ElevationGridSize' }
+                  layers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        kind: { type: string, enum: [dem, dsm, dtm] }
+                        unit: { type: string }
+                        heightReference: { type: string }
+                        verticalDatum: { type: string, nullable: true }
+                        areaPixels: { type: integer }
+                        validPixels: { type: integer }
+                        validPercent: { type: number, nullable: true }
+                        min: { type: number, nullable: true }
+                        max: { type: number, nullable: true }
+                        mean: { type: number, nullable: true }
+            application/zip: { schema: { type: string, format: binary } }
+            image/tiff: { schema: { type: string, format: binary } }
+        '204': { description: No valid raster samples for the requested file output. }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
+  /api/elevation-groups/{groupId}/layers/{kind}/profile:
+    post:
+      tags: [Elevation groups]
+      summary: Sample an elevation profile along a WGS 84 line
+      description: Nearest cells on the requested EPSG:4326 grid. Distances are approximate metres and elevation uses the layer's original unit.
+      parameters:
+        - { $ref: '#/components/parameters/GroupId' }
+        - { $ref: '#/components/parameters/ElevationKind' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/ElevationGridSize' }
+                - type: object
+                  required: [geometry]
+                  properties:
+                    geometry:
+                      type: object
+                      description: GeoJSON LineString geometry, Feature, or one-feature FeatureCollection.
+                      example: { type: LineString, coordinates: [[106.80, -6.25], [106.90, -6.15]] }
+                    samples: { type: integer, minimum: 2, maximum: 512, default: 128 }
+      responses:
+        '200':
+          description: The grid and profile, with null elevation where data are unavailable.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  kind: { type: string }
+                  unit: { type: string }
+                  heightReference: { type: string }
+                  verticalDatum: { type: string, nullable: true }
+                  bbox: { type: array, items: { type: number }, minItems: 4, maxItems: 4 }
+                  grid: { $ref: '#/components/schemas/ElevationGridSize' }
+                  samples:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        distanceM: { type: number }
+                        longitude: { type: number }
+                        latitude: { type: number }
+                        elevation: { type: number, nullable: true }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
   /api/elevation-groups/{groupId}/layers/{kind}/tiles:
     post:
       tags: [Elevation groups]
@@ -1021,17 +1353,110 @@ components:
     Filename: { in: query, name: filename, required: true, schema: { type: string } }
     JobId: { in: path, name: id, required: true, schema: { type: string, format: uuid } }
     GroupId: { in: path, name: groupId, required: true, schema: { type: string, format: uuid } }
+    ElevationKind: { in: path, name: kind, required: true, schema: { type: string, enum: [dem, dsm, dtm] } }
     FileId: { in: path, name: fileId, required: true, schema: { type: string, format: uuid } }
     Z: { in: path, name: z, required: true, schema: { type: integer, minimum: 0, maximum: 22 } }
     X: { in: path, name: x, required: true, schema: { type: integer, minimum: 0 } }
     Y: { in: path, name: y, required: true, schema: { type: integer, minimum: 0 } }
+  requestBodies:
+    ElevationArea:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [name, geometry]
+            properties:
+              name: { type: string, minLength: 1, maxLength: 100 }
+              geometry: { $ref: '#/components/schemas/ElevationAreaGeometry' }
   responses:
     Error:
       description: API error
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    SavedElevationArea:
+      description: The saved area.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SavedElevationArea' }
   schemas:
+    Workspace:
+      type: object
+      required: [name]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        revision: { type: integer, minimum: 1 }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        camera:
+          type: object
+          nullable: true
+          required: [center, zoom, pitch, bearing]
+          properties:
+            center: { type: array, minItems: 2, maxItems: 2, items: { type: number } }
+            zoom: { type: number, minimum: 0, maximum: 24 }
+            pitch: { type: number, minimum: 0, maximum: 85 }
+            bearing: { type: number, minimum: -180, maximum: 180 }
+        layers:
+          type: array
+          maxItems: 64
+          items:
+            type: object
+            required: [type, id, name, visible, opacity]
+            properties:
+              type: { type: string, enum: [job, group] }
+              id: { type: string, format: uuid }
+              kind: { type: string, enum: [dem, dsm, dtm], description: Required for group layers }
+              name: { type: string, maxLength: 512 }
+              visible: { type: boolean }
+              opacity: { type: number, minimum: 0, maximum: 1 }
+        features:
+          type: array
+          maxItems: 250
+          items:
+            type: object
+            required: [type, id, properties, geometry]
+            properties:
+              type: { type: string, enum: [Feature] }
+              id: { type: string, format: uuid }
+              properties:
+                type: object
+                required: [name, note]
+                properties:
+                  name: { type: string, maxLength: 160 }
+                  note: { type: string, maxLength: 4000 }
+              geometry: { type: object, description: "WGS84 GeoJSON Point, LineString, Polygon or MultiPolygon. Submit this geometry to the corresponding group AOI analysis or profile endpoint." }
+    ElevationAreaGeometry:
+      type: object
+      description: GeoJSON Polygon or MultiPolygon geometry, Feature, or one-feature FeatureCollection. Use WGS 84 longitude/latitude and at most 1,000 positions.
+      example: { type: Polygon, coordinates: [[[106.80, -6.25], [106.90, -6.25], [106.90, -6.15], [106.80, -6.25]]] }
+    SavedElevationArea:
+      type: object
+      required: [id, name, geometry, created, updated]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        geometry: { $ref: '#/components/schemas/ElevationAreaGeometry' }
+        created: { type: string, format: date-time }
+        updated: { type: string, format: date-time }
+    ElevationGridSize:
+      type: object
+      required: [width, height]
+      description: The grid must also satisfy the configured total pixel limit.
+      properties:
+        width: { type: integer, minimum: 1, example: 512 }
+        height: { type: integer, minimum: 1, example: 512 }
+    ElevationAreaGrid:
+      allOf:
+        - { $ref: '#/components/schemas/ElevationGridSize' }
+        - type: object
+          oneOf:
+            - required: [geometry]
+            - required: [areaId]
+          properties:
+            geometry: { $ref: '#/components/schemas/ElevationAreaGeometry' }
+            areaId: { type: string, format: uuid }
+            name: { type: string, minLength: 1, maxLength: 100 }
     Error:
       type: object
       required: [error]

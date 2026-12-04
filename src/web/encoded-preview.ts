@@ -137,10 +137,9 @@ function colorScale(metadata: Metadata) {
 type TileRequest = (url: string, init?: RequestInit) => Promise<Response>;
 
 export function showEncodedTiles(map: MapLibreMap, gl: { addProtocol(name: string, handler: AddProtocolAction): void; removeProtocol(name: string): void },
-  metadata: Metadata, fetchTile: TileRequest) {
+  metadata: Metadata, fetchTile: TileRequest, source = 'encoded-raster-preview') {
   const lifetime = new AbortController();
   const protocol = `tileo-encoded-preview-${++previewId}`;
-  const source = 'encoded-raster-preview';
   const tiles = new Map<string, Promise<Uint8Array | null>>();
   const getTile = (z: number, x: number, y: number) => {
     const key = `${z}/${x}/${y}`;
@@ -303,6 +302,7 @@ export function showEncodedTiles(map: MapLibreMap, gl: { addProtocol(name: strin
     map.addSource(source, { type: 'raster', tiles: [`${protocol}://tiles/{z}/{x}/{y}`], tileSize: size,
       minzoom: metadata.minzoom, maxzoom: metadata.maxzoom, bounds: metadata.bounds });
     map.addLayer({ id: source, type: 'raster', source, paint: { 'raster-resampling': 'nearest', 'raster-fade-duration': 0 } });
+    if (source !== 'encoded-raster-preview') return cleanup;
     map.addControl(control, 'top-left');
     map.on('mousemove', locate);
     map.on('click', locate);

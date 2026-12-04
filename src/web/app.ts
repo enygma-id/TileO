@@ -1,3 +1,4 @@
+import { addTileLayer } from './job-map-layer.js';
 // Classification only; arbitrary operator basemap URLs remain supported.
 function isOsmBasemap(value: string): boolean {
   if (value.toLowerCase() === 'osm' || value.startsWith('/api/basemap/osm/')) return true;
@@ -14,7 +15,9 @@ import { glbJsonSizeError } from '../glb-limits.js';
 import { iconElement } from './icons.js';
 import { fitBoundsZoom, landingSampleBounds, landingSampleData, landingSampleText, type LandingSample } from './landing-sample.js';
 import { propertiesHtml } from './popup.js';
-import { initElevationGroups } from './elevation-group.js';
+import { initWorkspaces } from './workspace.js';
+import { initElevationGroups, type Group } from './elevation-group.js';
+import { AREA_MAP_CHANGE } from './area-map.js';
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const field = (id: string) => element<HTMLInputElement>(id).value;
 let uploading: XMLHttpRequest | undefined;
@@ -1735,38 +1738,21 @@ function renderJobs(jobs?: Job[]) {
     const serialized = JSON.stringify(listedJobs);
     if (serialized !== lastJobs) { lastJobs = serialized; allJobs = listedJobs; }
   }
-  const query = element<HTMLInputElement>('job-search').value.trim().toLowerCase();
-  const filtered = allJobs.filter(job => !query || [job.id, job.projectName, job.filename, job.status, job.stage, job.code, job.error].some(value => value?.toLowerCase().includes(query)));
   const onMapIds = new Set(jobMapLayers.keys());
-  if (activeJob && !jobMapLayers.size) onMapIds.add(activeJob.id);
-  // Map layers are persistent context, not part of pagination. Keep every
-  // mapped result visible while paging/searching through the remaining jobs.
-  const pinnedJobs = allJobs.filter(job => onMapIds.has(job.id));
-  const browseJobs = filtered.filter(job => !onMapIds.has(job.id));
-  const pageCount = Math.max(1, Math.ceil(browseJobs.length / jobsPerPage));
-  jobPage = Math.min(jobPage, pageCount);
-  const pageJobs = browseJobs.slice((jobPage - 1) * jobsPerPage, jobPage * jobsPerPage);
-  const visibleJobs = [...pinnedJobs, ...pageJobs];
-  // Skip rebuilding when nothing visible changed: keeps an open ⋯ menu alive
-  // across the 2.5 s refresh ticks and avoids DOM churn for static jobs.
-  const mapSignature = [...onMapIds].sort().join(',');
-  const sig = JSON.stringify([lastJobs, query, jobPage, openMenuJobId, mapSignature]);
+  if (activeJob) onMapIds.add(activeJob.id);
+  const pageCount = Math.max(1, Math.ceil(resultTotal / jobsPerPage));
+  const sig = JSON.stringify([lastJobs,resultTotal,jobPage,[...resultOrder],openMenuJobId,[...onMapIds]]);
   if (sig === lastRenderSig) return;
   lastRenderSig = sig;
-  const list = element('jobs'); list.replaceChildren(); element('job-count').textContent = String(allJobs.length);
-  element('jobs-result-count').textContent = `${query ? `${filtered.length} matching` : `${allJobs.length} total`}${pinnedJobs.length ? ` · ${pinnedJobs.length} on map` : ''}`;
-  element('jobs-page').textContent = `Page ${jobPage} of ${pageCount}`;
+  const list = element('jobs'); list.replaceChildren();
+  element('jobs-result-count').textContent = resultTotal === 1 ? '1 result' : resultTotal + ' results';
+  element('jobs-page').textContent = 'Page ' + jobPage + ' of ' + pageCount;
   element<HTMLButtonElement>('jobs-prev').disabled = jobPage <= 1;
   element<HTMLButtonElement>('jobs-next').disabled = jobPage >= pageCount;
-  if (!visibleJobs.length) list.append(textNode('p', query ? 'No jobs match your search.' : 'Your tile jobs will appear here.', 'empty'));
-  if (pinnedJobs.length) {
-    const heading = textNode('div', `On map (${pinnedJobs.length})`, 'jobs-section-label pinned');
-    heading.prepend(iconEl('thumbtack'));
-    list.append(heading);
-  }
-  let browseHeadingAdded = false;
-  for (const job of visibleJobs) {
+  if (!resultTotal) list.append(textNode('p','No matching results.', 'empty'));
+  for (const job of allJobs) {
     const article = document.createElement('article'); article.className = 'job';
+    article.style.order = String(resultOrder.get(job.id) ?? 0);
     const isOnMap = onMapIds.has(job.id);
     const head = document.createElement('div'); head.className = 'job-head';
     const corner = document.createElement('div'); corner.className = 'job-corner';
@@ -1777,9 +1763,6 @@ function renderJobs(jobs?: Job[]) {
       unpin.append(iconEl('xmark'), document.createTextNode(' Remove'));
       unpin.onclick = () => jobMapLayers.has(job.id) ? removeJobMapLayer(job.id) : element<HTMLButtonElement>('btn-clear-preview').click();
       corner.append(unpin);
-    } else if (pinnedJobs.length && !browseHeadingAdded) {
-      const heading = textNode('div', query ? 'Matching jobs' : 'Other jobs', 'jobs-section-label');
-      list.append(heading); browseHeadingAdded = true;
     }
     corner.append(jobMenu(job));
     head.append(statusBadge(job.status), corner);
@@ -1863,6 +1846,7 @@ function renderJobs(jobs?: Job[]) {
     if (job.status === 'SUCCEEDED') {
       const exclusivePreview = ['elevation', 'scientific', 'model3d', 'encoded-raster'].includes(String(job.metadata?.kind));
       const previewBtn = button(isOnMap ? 'Zoom to' : exclusivePreview ? 'Open preview' : 'Add to map', async () => {
+        if (!workspace.close()) return;
         activeJob = job;
         lastDirectData = null;
         if (isOnMap && jobMapLayers.has(job.id)) zoomToJobMapLayer(job.id);
@@ -1943,6 +1927,11 @@ function renderJobs(jobs?: Job[]) {
         metadataLink.textContent = 'TileJSON';
         main.append(metadataLink);
       }
+    }
+    if (job.status === 'SUCCEEDED') {
+      main.append(button('Add to workspace', async () => workspace.add([
+        { id: job.id, type: 'job', name: displayName, visible: true, opacity: 1 },
+      ]), 'secondary job-action', 'plus'));
     }
     actions.append(main);
     const identity = document.createElement('div'); identity.className = 'job-identity';
@@ -2098,6 +2087,16 @@ async function viewJobLog(id: string) {
   element<HTMLDialogElement>('log-dialog').showModal();
 }
 
+async function renameJob(job: Job) {
+  const next = window.prompt('Display name (leave empty to use the source file name)', job.projectName ?? '');
+  if (next === null) return;
+  await api(`/api/jobs/${job.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectName: next.trim() || null }) });
+  await refresh();
+}
+// Navigates through a hidden link so the browser saves the file under the server's Content-Disposition name.
+function downloadRawJob(id: string) {
+  const link = document.createElement('a'); link.href = `/api/jobs/${id}/raw`; document.body.append(link); link.click(); link.remove();
+}
 async function deleteJob(id: string, name: string) {
   if (!window.confirm(`Delete ${name} and its generated files?`)) return;
   await api(`/api/jobs/${id}`, { method: 'DELETE' });
@@ -2136,6 +2135,10 @@ function jobMenu(job: Job) {
       */
     }
     menu.append(menuItem('file-lines', 'View log', () => viewJobLog(job.id)));
+    if (!job.options.groupLayer && job.options.pipeline !== 'elevation-group') {
+      menu.append(menuItem('pen', 'Rename', () => renameJob(job)));
+      menu.append(menuItem('download', 'Download raw', async () => downloadRawJob(job.id)));
+    }
     if (['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(job.status)) menu.append(menuItem('trash', 'Delete', () => deleteJob(job.id, job.filename), true));
     wrap.append(menu);
     menu.querySelector<HTMLElement>('[role=menuitem]')?.focus({ preventScroll: true });
@@ -2160,9 +2163,23 @@ document.addEventListener('keydown', event => {
     if (activePopup) closeFeaturePopup();
   }
 });
-element('job-search').addEventListener('input', () => { jobPage = 1; renderJobs(); });
-element('jobs-prev').addEventListener('click', () => { if (jobPage > 1) { jobPage--; renderJobs(); } });
-element('jobs-next').addEventListener('click', () => { jobPage++; renderJobs(); });
+let resultTotal=0, resultOrder=new Map<string,number>(), resultsRequest=0;
+async function refreshResults(): Promise<void> {
+  const seq=++resultsRequest;
+  const params=new URLSearchParams({page:String(jobPage),pageSize:String(jobsPerPage),q:field('job-search'),type:field('result-type'),status:field('result-status')});
+  const data=await (await api('/api/processed-results?'+params)).json() as {total:number;items:({type:'job';id:string;item:Job}|{type:'group';id:string;item:Group})[]};
+  if(seq!==resultsRequest)return;
+  resultTotal=data.total;
+  const pages=Math.max(1,Math.ceil(resultTotal/jobsPerPage));
+  if(jobPage>pages){jobPage=pages;return refreshResults();}
+  resultOrder=new Map(data.items.map((entry,i)=>[entry.id,i]));
+  elevationGroups?.setResults(data.items.flatMap(entry=>entry.type==='group'?[entry.item]:[]),resultOrder);
+  renderJobs(data.items.flatMap(entry=>entry.type==='job'?[entry.item]:[]));
+}
+const loadResults=()=>void refreshResults().catch(error=>notice(String(error)));
+for(const id of ['job-search','result-type','result-status']) element(id).oninput=()=>{jobPage=1;loadResults();};
+element('jobs-prev').onclick=()=>{if(jobPage>1){jobPage--;loadResults();}};
+element('jobs-next').onclick=()=>{jobPage++;loadResults();};
 let activeJob: Job | null = null;
 type JobMapLayer = {
   job: Job;
@@ -2628,6 +2645,7 @@ function enableTilePopups(layerIds: string[]) {
   const liveMap = map;
   liveMap.on('click', (e: any) => {
     if (!map || map !== popupWiredMap) return;
+    if (liveMap.getCanvas().classList.contains('tileo-area-map-active')) { closeFeaturePopup(); return; }
     let candidates: string[] = [];
     try {
       candidates = clickableLayers.filter(id => {
@@ -2643,6 +2661,7 @@ function enableTilePopups(layerIds: string[]) {
   });
   liveMap.on('mousemove', (e: any) => {
     if (!map || map !== popupWiredMap || !clickableLayers.length) return;
+    if (liveMap.getCanvas().classList.contains('tileo-area-map-active')) return;
     let hover = false;
     try {
       const candidates = clickableLayers.filter(id => {
@@ -3166,6 +3185,7 @@ class ZoomLevelControl {
 function addMapControls(maplibregl: typeof import('maplibre-gl'), map: import('maplibre-gl').Map) {
   map.addControl(new maplibregl.NavigationControl());
   map.addControl(new ZoomLevelControl(), 'bottom-left');
+  window.dispatchEvent(new Event(AREA_MAP_CHANGE));
 }
 
 async function initMap() {
@@ -3207,51 +3227,14 @@ async function addStandardJobMapLayer(job: Job) {
   await waitForMapStyle(target);
   if (map !== target) return;
 
-  const vector = job.metadata?.kind === 'vector';
-  const rawBounds = job.metadata?.bounds as number[] | undefined;
-  const bounds = rawBounds?.length === 4 && rawBounds.every(Number.isFinite)
-    ? [rawBounds[0]!, rawBounds[1]!, rawBounds[2]!, rawBounds[3]!] as [number, number, number, number]
-    : null;
-  const sourceId = `job-${job.id}`;
   const color = JOB_LAYER_COLORS[jobMapLayers.size % JOB_LAYER_COLORS.length]!;
-  const source: any = {
-    type: vector ? 'vector' : 'raster',
-    tiles: [`${location.origin}/api/jobs/${job.id}/tiles/{z}/{x}/{y}`],
-    minzoom: job.options.minZoom,
-    maxzoom: job.options.maxZoom,
-    ...(vector ? {} : { tileSize: 256 }),
-    ...(bounds ? { bounds } : {}),
-  };
-  const layerIds: string[] = [];
-  target.addSource(sourceId, source);
-  try {
-    if (!vector) {
-      const id = `${sourceId}-raster`; layerIds.push(id);
-      target.addLayer({ id, type: 'raster', source: sourceId, paint: { 'raster-opacity': 1, 'raster-fade-duration': 120 } });
-    } else {
-      const vectorLayers = (job.metadata?.vectorLayers && (job.metadata.vectorLayers as any[]).length > 0)
-        ? job.metadata.vectorLayers as { id: string }[]
-        : [{ id: 'features' }];
-      for (const [index, vectorLayer] of vectorLayers.entries()) {
-        const sourceLayer = vectorLayer.id || 'features';
-        const prefix = `${sourceId}-${index}`;
-        const fill = `${prefix}-fill`, line = `${prefix}-line`, point = `${prefix}-point`;
-        target.addLayer({ id: fill, type: 'fill', source: sourceId, 'source-layer': sourceLayer, filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': color, 'fill-opacity': 0.45 } });
-        target.addLayer({ id: line, type: 'line', source: sourceId, 'source-layer': sourceLayer, filter: ['!=', ['geometry-type'], 'Point'], paint: { 'line-color': color, 'line-width': 2 } });
-        target.addLayer({ id: point, type: 'circle', source: sourceId, 'source-layer': sourceLayer, filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-color': color, 'circle-radius': 6, 'circle-stroke-width': 1.5, 'circle-stroke-color': '#fff' } });
-        layerIds.push(fill, line, point);
-      }
-    }
-  } catch (error) {
-    for (const id of [...layerIds].reverse()) { try { if (target.getLayer(id)) target.removeLayer(id); } catch { /* cleanup */ } }
-    try { if (target.getSource(sourceId)) target.removeSource(sourceId); } catch { /* cleanup */ }
-    throw error;
-  }
+  const {sourceId, layerIds, bounds, vector} = addTileLayer(target, job, color);
   jobMapLayers.set(job.id, { job, sourceId, layerIds, bounds, visible: true, opacity: 1, color, vector });
   updateJobMapLayerStatus(jobMapLayers.size === 1);
 }
 
 async function preview(job: Job, cogUrl?: string, tilesUrl?: string) {
+  if (!workspace.close()) return;
   if (!job.metadata) return;
   if (!['elevation', 'scientific', 'model3d', 'encoded-raster'].includes(String(job.metadata.kind))) {
     const queued = jobMapLayerQueue.then(() => addStandardJobMapLayer(job));
@@ -3351,7 +3334,7 @@ async function preview(job: Job, cogUrl?: string, tilesUrl?: string) {
 async function refresh() {
   if (!signedIn) return;
   try {
-    const [status, jobs] = await Promise.all([api('/api/status').then(r => r.json()), api('/api/jobs').then(r => r.json())]);
+    const [status] = await Promise.all([api('/api/status').then(r => r.json()), refreshResults()]);
     element('app-version').textContent = `v${status.version ?? '—'}`;
     productionReadOnly = status.productionReadOnly === true;
     repositoryUrl = typeof status.repositoryUrl === 'string' && status.repositoryUrl.startsWith('https://github.com/') ? status.repositoryUrl : 'https://github.com';
@@ -3373,7 +3356,7 @@ async function refresh() {
     element('connection').textContent = status.workerOnline ? '● Worker connected' : '○ Worker offline — queued jobs are preserved';
     element('free-space').textContent = `${bytes(status.freeBytes)} disk space available`;
     element('tools').textContent = Object.entries(status.tools as Record<string, { available: boolean; version?: string; error?: string }>).map(([name, tool]) => `${tool.available ? 'OK' : 'MISSING'}  ${name}: ${tool.version ?? (tool.available ? 'available' : tool.error ?? 'unavailable')}`).join('\n') || 'Waiting for worker capability checks…';
-    renderJobs(jobs);
+
   } catch (error) { element('connection').textContent = '○ Connection unavailable'; notice(error instanceof Error ? error.message : String(error)); }
 }
 const mapEl = element('map');
@@ -3436,8 +3419,31 @@ void initMap();
 async function getJob(id: string): Promise<Job> {
   return (await api(`/api/jobs/${id}`)).json();
 }
-initElevationGroups({
-  api, notice, getMap: () => map, readOnly: () => productionReadOnly,
+const workspace = initWorkspaces({api,notice,loadMapLibre,buildMapStyle,readOnly:()=>productionReadOnly,restorePreview:()=>map?.resize()});
+const sidebarToggle = element<HTMLButtonElement>('sidebar-toggle');
+const consoleSidebar = element('console-sidebar');
+function minimizeSidebar(minimized: boolean) {
+  element('workspace-layout').classList.toggle('sidebar-minimized', minimized);
+  const focused = document.activeElement === sidebarToggle;
+  const reopen = element('sidebar-reopen');
+  reopen.hidden = !minimized;
+  const slot = minimized ? reopen : element('sidebar-toggle-slot');
+  if (sidebarToggle.parentElement !== slot) slot.append(sidebarToggle);
+  consoleSidebar.hidden = minimized;
+  if (focused) sidebarToggle.focus({ preventScroll: true });
+  sidebarToggle.setAttribute('aria-expanded', String(!minimized));
+  const label = minimized ? 'Expand sidebar' : 'Minimize sidebar';
+  sidebarToggle.title = label;
+  sidebarToggle.setAttribute('aria-label', label);
+  sidebarToggle.replaceChildren(iconEl(minimized ? 'chevron-right' : 'chevron-left'));
+  map?.resize();
+  workspace.resize();
+}
+sidebarToggle.onclick = () => minimizeSidebar(!consoleSidebar.hidden);
+minimizeSidebar(false);
+const elevationGroups = initElevationGroups({
+  refreshResults, addWorkspace: group => workspace.add(group.kinds.map(kind => ({id:group.groupId,type:"group",kind,name:group.name+" · "+kind.toUpperCase(),visible:true,opacity:1}))),
+  api, notice, getMap: () => map, showTilePreview: workspace.close, readOnly: () => productionReadOnly,
   previewCog: (job, url) => preview(job as unknown as Job, url),
   previewTiles: (job, url) => preview(job as unknown as Job, undefined, url),
   previewJob: async id => { await preview(await getJob(id)); },

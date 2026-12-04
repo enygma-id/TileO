@@ -224,6 +224,20 @@ GET  /api/quick/:id/file
 
 Job tiles (`/api/jobs/:id/tiles/...`) and Quick Open tiles (`/api/quick/:id/tiles/...`) return `Cache-Control: private, max-age=86400, immutable` with an `ETag` (`If-None-Match` yields `304`); missing tiles return `204` with a short cache header. Concurrent source previews are rate-limited with the `PREVIEW_BUSY` code (HTTP 429).
 
+## Elevation Areas of Interest
+
+Use a ready elevation group and send a WGS 84 GeoJSON Polygon to get a GeoTIFF masked by the polygon boundary.
+
+```bash
+curl -sS http://localhost:8090/api/elevation-groups/GROUP_ID/layers/dtm/subset \
+  -H "Authorization: Bearer $TILEO_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"width":512,"height":512,"geometry":{"type":"Polygon","coordinates":[[[106.8,-6.25],[106.9,-6.25],[106.9,-6.15],[106.8,-6.25]]]}}' \
+  --output dtm-area.tif
+```
+
+Use the group's `/areas` API to save and reuse named polygons. Send the same area and grid to `/area-analysis` for statistics, a ZIP with GeoJSON and multiple GeoTIFFs, or an aligned DSM minus DTM raster. Send a GeoJSON LineString to `/layers/:kind/profile` for elevation along a path. The endpoints and editable examples are in the console at `/docs`. The [AOI API guide](docs/API.md#areas-of-interest-aoi) describes the geometry, response formats and limits.
+
 ## Basemap
 
 ```http

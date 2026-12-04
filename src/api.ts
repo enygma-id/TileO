@@ -26,6 +26,7 @@ import { isLocalHost, isLocalOrigin } from './network.js';
 import { inspectS3Object, inspectUrlObject, publicRemoteUrl, publicStorageConnections, resolveS3Access, s3Fetch, s3GdalInput, urlFetch, urlGdalInput, type SealedCredentialLoader } from './storage.js';
 import { issueByocCredentials, sealByocEntry, validateByocTarget } from './storage-auth.js';
 import { registerElevationGroupRoutes } from './elevation-group-api.js';
+import { registerWorkspaces } from './workspace-api.js';
 import { httpError } from './elevation-group.js';
 
 function publicJob(job: Job) {
@@ -193,9 +194,9 @@ export async function createApp(jobs = new Jobs()) {
     if (allowedOrigin) {
       reply.header('Access-Control-Allow-Origin', origin).header('Vary', 'Origin')
         .header('Access-Control-Allow-Credentials', 'true')
-        .header('Access-Control-Expose-Headers', 'Content-Disposition, Content-Range, Accept-Ranges');
+        .header('Access-Control-Expose-Headers', 'Content-Disposition, Content-Range, Accept-Ranges, X-TileO-Bbox, X-TileO-Grid');
       if (req.method === 'OPTIONS' && req.headers['access-control-request-method']) {
-        const methods = ['GET', 'HEAD', 'POST', 'DELETE', 'OPTIONS'];
+        const methods = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS'];
         const headers = ['authorization', 'content-type', 'range', 'accept'];
         const requested = String(req.headers['access-control-request-headers'] ?? '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
         if (!methods.includes(String(req.headers['access-control-request-method'])) || requested.some(header => !headers.includes(header))) {
@@ -683,6 +684,17 @@ export async function createApp(jobs = new Jobs()) {
     jobs.remove(job.id);
     return { deleted: true, id: job.id };
   });
+  // Renames the display name. Send `projectName: null` or "" to fall back to the source filename.
+  app.patch<{ Params: { id: string }; Body: { projectName?: unknown } }>('/api/jobs/:id', { bodyLimit: 4096 }, async req => {
+    if (config.production) throw new JobError('PRODUCTION_READ_ONLY', 'Renaming jobs is disabled on the hosted production instance.');
+    const job = jobById(req.params.id);
+    if (job.options.pipeline === 'elevation-group' || job.options.groupLayer) throw httpError(409, 'GROUP_OWNED_JOB', 'Rename the elevation group instead of its job.');
+    const body = req.body;
+    if (!body || typeof body !== 'object' || !('projectName' in body)) throw new JobError('INVALID_INPUT', 'Send projectName.');
+    const name = body.projectName === null ? undefined : parseProjectName(body.projectName);
+    jobs.rename(job.id, name ?? null);
+    return publicJobWithEta(jobs, jobById(job.id));
+  });
   // Storage access for elevation-group prefix imports: same rules as /api/storage/inspect
   // (session-bound credentials, admin connections, BYOC targets) without staging an object.
   const storageAccess = async (req: Parameters<typeof ownerHash>[0], body: Record<string, unknown>) => {
@@ -704,6 +716,7 @@ export async function createApp(jobs = new Jobs()) {
     return { access, bucket };
   };
   const elevationGroups = registerElevationGroupRoutes(app, jobs, { presentJob: job => publicJobWithEta(jobs, job), sendFileRange, storageAccess });
+  registerWorkspaces(app, jobs);
   await elevationGroups.ready;
   app.get<{ Params: { id: string } }>('/api/jobs/:id/log', async (req, reply) => {
     const job = jobById(req.params.id), path = join(config.data, 'logs', `${job.id}-${job.attempt}.log`);
@@ -852,10 +865,8 @@ export async function createApp(jobs = new Jobs()) {
     }
     return reply.type('application/octet-stream').header('Content-Disposition', disposition(`${sourceBase}.mbtiles`)).header('Content-Length', (await stat(path)).size).send(createReadStream(path));
   });
-  app.get<{ Params: { id: string } }>('/api/jobs/:id/source', async (req, reply) => {
-    const { job } = artifact(req.params.id);
-    const isTiff = /\.tiff?$/i.test(job.filename);
-    if (job.options.pipeline !== 'elevation' && job.options.pipeline !== 'scientific' && !job.input.endsWith('.glb') && !isTiff) throw new JobError('NOT_FOUND', 'Use source-preview for imagery and vector sources.');
+  // Streams the original input bytes of a job, whatever its source (upload, S3 or URL).
+  const sendOriginal = async (job: Job, reply: import('fastify').FastifyReply, mime: string, range?: string) => {
     if (job.source?.kind === 's3') {
       // Sources resolve with the owner recorded at inspect time, matching
       // job visibility (jobs are shared between signed-in sessions).
@@ -865,22 +876,36 @@ export async function createApp(jobs = new Jobs()) {
         ...(job.source.credentialTarget ? { credentialTarget: job.source.credentialTarget } : {}),
         ...(job.source.credentialOwner ? { ownerHash: job.source.credentialOwner } : {}),
       }, sealedLoader);
-      const response = await s3Fetch(access, job.source.bucket, job.source.key, { method: 'GET', versionId: job.source.versionId, range: req.headers.range, etag: job.source.etag });
-      reply.type('image/tiff').header('Accept-Ranges', response.headers.get('accept-ranges') ?? 'bytes');
+      const response = await s3Fetch(access, job.source.bucket, job.source.key, { method: 'GET', versionId: job.source.versionId, range, etag: job.source.etag });
+      reply.type(mime).header('Accept-Ranges', response.headers.get('accept-ranges') ?? 'bytes');
       for (const name of ['content-length', 'content-range', 'etag', 'last-modified']) { const value = response.headers.get(name); if (value) reply.header(name, value); }
       if (response.status === 206) reply.code(206);
       if (!response.body) throw new JobError('STORAGE_REQUEST_FAILED', 'S3 returned an empty source response.');
       return reply.send(Readable.fromWeb(response.body as any));
     }
     if (job.source?.kind === 'url') {
-      const response = await urlFetch(job.source, { range: req.headers.range, etag: job.source.etag });
-      reply.type('image/tiff').header('Accept-Ranges', 'bytes');
+      const response = await urlFetch(job.source, { range, etag: job.source.etag });
+      reply.type(mime).header('Accept-Ranges', 'bytes');
       for (const name of ['content-length', 'content-range', 'etag', 'last-modified']) { const value = response.headers.get(name); if (value) reply.header(name, value); }
       if (response.status === 206) reply.code(206);
       if (!response.body) throw new JobError('STORAGE_REQUEST_FAILED', 'The remote URL returned an empty source response.');
       return reply.send(Readable.fromWeb(response.body as any));
     }
-    return sendFileRange(reply, join(config.data, 'input', job.input), job.input.endsWith('.glb') ? 'model/gltf-binary' : 'image/tiff', req.headers.range);
+    return sendFileRange(reply, join(config.data, 'input', job.input), mime, range);
+  };
+  app.get<{ Params: { id: string } }>('/api/jobs/:id/source', async (req, reply) => {
+    const { job } = artifact(req.params.id);
+    const isTiff = /\.tiff?$/i.test(job.filename);
+    if (job.options.pipeline !== 'elevation' && job.options.pipeline !== 'scientific' && !job.input.endsWith('.glb') && !isTiff) throw new JobError('NOT_FOUND', 'Use source-preview for imagery and vector sources.');
+    return sendOriginal(job, reply, job.input.endsWith('.glb') ? 'model/gltf-binary' : 'image/tiff', req.headers.range);
+  });
+  // Raw data: the untouched input of any job, as a download. Available whatever the job status.
+  app.get<{ Params: { id: string } }>('/api/jobs/:id/raw', async (req, reply) => {
+    const job = jobById(req.params.id);
+    if (job.options.pipeline === 'elevation-group' || job.options.groupLayer) throw httpError(409, 'GROUP_OWNED_JOB', 'This job belongs to an elevation group. Download its sources from the group instead.');
+    const name = job.filename || job.id;
+    reply.header('Content-Disposition', `attachment; filename="${name.replace(/[\\"\r\n]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`);
+    return sendOriginal(job, reply, 'application/octet-stream', req.headers.range);
   });
   // Georeferencing metadata for streaming the original TIFF (compare view and Quick Open).
   const georefCache = new Map<string, unknown>();
@@ -1260,6 +1285,15 @@ export async function createApp(jobs = new Jobs()) {
     '/app.js': [join(root, 'dist/web/app.js'), 'text/javascript'],
     '/icons.js': [join(root, 'dist/web/icons.js'), 'text/javascript'],
     '/elevation-group.js': [join(root, 'dist/web/elevation-group.js'), 'text/javascript'],
+    '/elevation-area.js': [join(root, 'dist/web/elevation-area.js'), 'text/javascript'],
+    '/area-map.js': [join(root, 'dist/web/area-map.js'), 'text/javascript'],
+    '/job-map-layer.js': [join(root, 'dist/web/job-map-layer.js'), 'text/javascript'],
+    '/workspace-layers.js': [join(root, 'dist/web/workspace-layers.js'), 'text/javascript'],
+    '/workspace-drawings.js': [join(root, 'dist/web/workspace-drawings.js'), 'text/javascript'],
+    '/workspace-shapes.js': [join(root, 'dist/web/workspace-shapes.js'), 'text/javascript'],
+    '/workspace.js': [join(root, 'dist/web/workspace.js'), 'text/javascript'],
+    '/workspace-document.js': [join(root, 'dist/workspace-document.js'), 'text/javascript'],
+    '/area-geometry.js': [join(root, 'dist/area-geometry.js'), 'text/javascript'],
     '/encoded-form.js': [join(root, 'dist/web/encoded-form.js'), 'text/javascript'],
     '/encoded-presets.js': [join(root, 'dist/encoded-presets.js'), 'text/javascript'],
     '/encoded-preview.js': [join(root, 'dist/web/encoded-preview.js'), 'text/javascript'],

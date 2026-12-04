@@ -3,7 +3,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, readdirSync } from 'node:fs';
 import { copyFile, link, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
-import { Readable, Transform } from 'node:stream';
+import { addAbortSignal, Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { config } from './config.js';
 import type { Jobs } from './jobs.js';
@@ -18,6 +18,8 @@ import { terrainGrid } from './elevation.js';
 import { blockCog, buildVrt, gdalVersion, tileTouches, vrtTerrainTile } from './elevation-vrt.js';
 import { RESAMPLING, type Resampling } from './elevation-prep.js';
 import { inspect } from './inspect.js';
+import { registerElevationAreaRoutes, type SubsetRunner } from './elevation-area-api.js';
+import { registerProcessedResults } from './processed-results.js';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const groupDirectory = (id: string) => join(config.data, 'elevation-groups', id);
@@ -827,13 +829,8 @@ export function registerElevationGroupRoutes(app: FastifyInstance, jobs: Jobs, d
     const { file } = readyLayer(req.params.groupId, req.params.kind);
     return deps.sendFileRange(reply, file, 'image/tiff', req.headers.range);
   });
-  app.get<{ Params: { groupId: string; kind: string }; Querystring: { bbox?: string; width?: string; height?: string } }>('/api/elevation-groups/:groupId/layers/:kind/subset', async (req, reply) => {
-    findGroup(req.params.groupId);
-    const bbox = parseBbox(req.query.bbox);
-    const size = parseSubsetSize(req.query.width, req.query.height);
-    const { group, layer, file } = readyLayer(req.params.groupId, req.params.kind);
-    if (!bboxIntersects(bbox, layer.bounds)) return reply.code(204).send();
-    if ([...activeSubsets.values()].length >= config.subsetConcurrency) throw httpError(429, 'SUBSET_BUSY', 'Subset capacity is full. Retry shortly.');
+  const withSubset: SubsetRunner = async (reply, group, reserveBytes, operation) => {
+    if (activeSubsets.size >= config.subsetConcurrency) throw httpError(429, 'SUBSET_BUSY', 'Subset capacity is full. Retry shortly.');
     const key = Symbol('subset'), controller = new AbortController();
     const directory = join(config.data, 'scratch', `subset-${randomUUID()}`);
     let finish!: () => void;
@@ -848,12 +845,28 @@ export function registerElevationGroupRoutes(app: FastifyInstance, jobs: Jobs, d
     activeSubsets.set(key, { groupId: group.id, controller, done });
     const timer = setTimeout(() => controller.abort(httpError(504, 'SUBSET_TIMEOUT', `The subset exceeded ${config.subsetSeconds} s.`)), config.subsetSeconds * 1000);
     // A client that disconnects before the response stops GDAL immediately.
-    reply.raw.once('close', () => { if (!reply.raw.writableFinished) controller.abort(new JobError('CLIENT_CLOSED', 'The client closed the connection.')); void cleanup(); });
-    let output: string | null;
+    const onClose = () => { if (!reply.raw.writableFinished) controller.abort(new JobError('CLIENT_CLOSED', 'The client closed the connection.')); };
+    reply.raw.once('close', onClose);
+    if (reply.raw.destroyed) onClose();
     try {
       await mkdir(directory, { recursive: true });
-      await checkDisk(size.width * size.height * 24);
-      output = await buildSubset(file, layer, group.id, bbox, size, directory, { signal: controller.signal, timeoutMs: config.subsetSeconds * 1000, log: join(directory, 'subset.log') });
+      await checkDisk(reserveBytes);
+      controller.signal.throwIfAborted();
+      const result = await operation(directory, { signal: controller.signal, timeoutMs: config.subsetSeconds * 1000, log: join(directory, 'subset.log') });
+      controller.signal.throwIfAborted();
+      if (!result || 'json' in result) {
+        await cleanup();
+        return result ? reply.send(result.json) : reply.code(204).send();
+      }
+      const bytes = (await stat(result.path)).size;
+      controller.signal.throwIfAborted();
+      clearTimeout(timer);
+      const stream = addAbortSignal(controller.signal, createReadStream(result.path));
+      stream.once('close', () => void cleanup());
+      if (result.bbox) reply.header('X-TileO-Bbox', result.bbox.join(','));
+      if (result.size) reply.header('X-TileO-Grid', `${result.size.width}x${result.size.height}`);
+      return reply.type(result.type).header('Content-Length', bytes)
+        .header('Content-Disposition', `attachment; filename="${result.name}"`).send(stream);
     } catch (error) {
       await cleanup();
       const reason = controller.signal.reason;
@@ -862,14 +875,23 @@ export function registerElevationGroupRoutes(app: FastifyInstance, jobs: Jobs, d
       if (error instanceof JobError && ['TOOL_FAILED', 'TOOL_MISSING', 'TOOL_HOST_FAILED', 'MEMORY_LIMIT'].includes(error.code)) { app.log.error(error); throw httpError(500, 'SUBSET_FAILED', 'GDAL could not produce this subset. Check the server log.'); }
       throw error;
     }
-    if (!output) { await cleanup(); return reply.code(204).send(); }
-    const bytes = (await stat(output)).size;
-    const stream = createReadStream(output);
-    stream.once('close', () => void cleanup());
+  };
+  app.get<{ Params: { groupId: string; kind: string }; Querystring: { bbox?: string; width?: string; height?: string } }>('/api/elevation-groups/:groupId/layers/:kind/subset', async (req, reply) => {
+    findGroup(req.params.groupId);
+    const bbox = parseBbox(req.query.bbox);
+    const size = parseSubsetSize(req.query.width, req.query.height);
+    const { group, layer, file } = readyLayer(req.params.groupId, req.params.kind);
+    if (!bboxIntersects(bbox, layer.bounds)) return reply.code(204).send();
     const safe = `${group.name}`.replace(/[^a-zA-Z0-9._ -]+/g, '-').trim().slice(0, 80) || 'elevation';
-    return reply.type('image/tiff').header('Content-Length', bytes)
-      .header('Content-Disposition', `attachment; filename="${safe}-${layer.kind}-subset.tif"`)
-      .header('X-TileO-Bbox', bbox.join(',')).header('X-TileO-Grid', `${size.width}x${size.height}`).send(stream);
+    return withSubset(reply, group, size.width * size.height * 24, async (directory, execution) => {
+      const path = await buildSubset(file, layer, group.id, bbox, size, directory, execution);
+      return path ? { path, name: `${safe}-${layer.kind}-subset.tif`, type: 'image/tiff', bbox, size } : null;
+    });
+  });
+  registerElevationAreaRoutes(app, { groups, findGroup, readyLayer, readOnly, withSubset });
+  registerProcessedResults(app, jobs, id => deps.presentJob(jobs.get(id)!), id => {
+    const group = findGroup(id), summary = present(group, false);
+    return { ...summary, layers: layersOf(group, jobFor(group), summary.status) };
   });
 
   // Housekeeping: interrupted transfers cannot resume, expired drafts and

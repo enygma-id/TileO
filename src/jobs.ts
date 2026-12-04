@@ -177,6 +177,11 @@ export class Jobs {
       this.clearSamples(id);
     }).immediate();
   }
+  // Display name only: the stored source filename and every reference by job ID stay unchanged.
+  rename(id: string, projectName: string | null) {
+    const result = this.db.prepare('UPDATE jobs SET projectName=?, updated=? WHERE id=?').run(projectName, new Date().toISOString(), id);
+    if (!result.changes) throw new JobError('NOT_FOUND', 'Job not found.');
+  }
   remove(id: string) {
     const result = this.db.prepare("DELETE FROM jobs WHERE id=? AND status IN ('SUCCEEDED','FAILED','CANCELLED')").run(id);
     if (!result.changes) throw new JobError('INVALID_STATE', 'Only completed, failed, or cancelled jobs can be deleted.');

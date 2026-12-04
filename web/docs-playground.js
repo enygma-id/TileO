@@ -6,6 +6,13 @@ import { iconSvg } from './icons.js';
   const num = (name, location, placeholder, required, min, max) => p(name, location, placeholder, required, undefined, { kind: 'number', min, max });
   const combo = (name, location, placeholder, required, options) => p(name, location, placeholder, required, options, { editable: true });
   const tile = () => [num('z', 'path', 'e.g. 10', true, 0, 22), num('x', 'path', 'e.g. 851', true, 0), num('y', 'path', 'e.g. 526', true, 0)];
+  const groupId = () => p('groupId', 'path', 'Group UUID', true);
+  const areaId = () => p('areaId', 'path', 'Saved area UUID', true);
+  const kind = () => p('kind', 'path', '', true, ['dtm', 'dsm', 'dem']);
+  const geometry = { type: 'Polygon', coordinates: [[[106.8, -6.25], [106.9, -6.25], [106.9, -6.15], [106.8, -6.25]]] };
+  const area = { name: 'Survey boundary', geometry };
+  const areaGrid = { ...area, width: 512, height: 512 };
+  const json = value => JSON.stringify(value, null, 2);
   const endpoints = [
     ['System', 'GET', '/healthz', 'API liveness'],
     ['System', 'GET', '/api/status', 'Application and worker status'],
@@ -18,6 +25,22 @@ import { iconSvg } from './icons.js';
     ['Storage inputs', 'POST', '/api/storage/inspect', 'Inspect a public or presigned COG URL', [], 'json', '{\n  "url": "<presigned-https-url-to-cog>",\n  "readMode": "auto"\n}'],
     ['Storage inputs', 'DELETE', '/api/storage/inspect/{id}', 'Discard a storage inspection', [p('id', 'path', 'Inspection UUID', true)]],
     ['Storage inputs', 'POST', '/api/jobs/from-source', 'Enqueue from a storage inspection', [], 'json', '{\n  "inspectionId": "inspection-uuid",\n  "options": {"minZoom": 0, "maxZoom": 14}\n}'],
+    ['Processed jobs', 'GET', '/api/processed-results', 'Search results including parent groups of matching child jobs', [
+      num('page','query','Default 1',false,1), num('pageSize','query','Default 20',false,1,100),
+      p('q','query','Name or ID'), p('type','query','',false,['','job','group']),
+      p('status','query','',false,['','DRAFT','QUEUED','RUNNING','PUBLISHING','READY','SUCCEEDED','FAILED','CANCELLED'])
+    ]],
+    ['Workspaces', 'GET', '/api/workspaces', 'Search and filter saved workspaces', [
+      p('q', 'query', 'Search by name or ID'),
+      p('filter', 'query', 'All workspaces', false, ['', 'all', 'layers', 'drawings', 'empty']),
+      num('page', 'query', 'Default 1', false, 1),
+      num('pageSize', 'query', 'Default 20', false, 1, 100),
+    ]],
+    ['Workspaces', 'POST', '/api/workspaces', 'Create a workspace', [], 'json', json({name:'Survey'})],
+    ['Workspaces', 'POST', '/api/workspaces/buffer', 'Calculate an area around a point or line', [], 'json', json({geometry:{type:'Point',coordinates:[106.82,-6.18]},distanceMeters:50})],
+    ['Workspaces', 'GET', '/api/workspaces/{id}', 'Load layers, camera and drawings', [p('id','path','Workspace UUID',true)]],
+    ['Workspaces', 'PUT', '/api/workspaces/{id}', 'Save the full document with the current revision', [p('id','path','Workspace UUID',true)], 'json', json({revision:1,name:'Survey',layers:[],camera:null,features:[{id:'00000000-0000-4000-8000-000000000001',type:'Feature',properties:{name:'Boundary',note:''},geometry}]})],
+    ['Workspaces', 'DELETE', '/api/workspaces/{id}', 'Delete a workspace and its drawings', [p('id','path','Workspace UUID',true)]],
     ['Conversion jobs', 'GET', '/api/jobs', 'Search and filter jobs. Include any parameter for a paginated response with jobs, page, pageSize, and total.', [
       num('page', 'query', 'Default 1', false, 1, Number.MAX_SAFE_INTEGER),
       num('pageSize', 'query', 'Default 20, maximum 100', false, 1, 100),
@@ -31,6 +54,7 @@ import { iconSvg } from './icons.js';
     ['Inspect uploads', 'DELETE', '/api/inspect/{id}', 'Discard an inspected upload', [p('id', 'path', 'Inspection UUID', true)]],
     ['Conversion jobs', 'GET', '/api/jobs/{id}', 'Get a job', [job()]],
     ['Conversion jobs', 'DELETE', '/api/jobs/{id}', 'Delete a terminal job and its files', [job()]],
+    ['Conversion jobs', 'PATCH', '/api/jobs/{id}', 'Rename a job display name', [job()], 'json', '{\n  "projectName": "Survei Yogyakarta"\n}'],
     ['Conversion jobs', 'POST', '/api/jobs/{id}/cancel', 'Cancel a queued or running job', [job()]],
     ['Conversion jobs', 'POST', '/api/jobs/{id}/retry', 'Retry a failed or cancelled job', [job()]],
     ['Downloads', 'GET', '/api/jobs/{id}/log', 'Get the process log', [job()]],
@@ -41,6 +65,7 @@ import { iconSvg } from './icons.js';
     ['Map tiles and services', 'GET', '/api/jobs/{id}/tilejson', 'Get terrain TileJSON', [job()]],
     ['Source previews', 'GET', '/api/jobs/{id}/source-preview', 'Preview original imagery or vector data', [job(), p('bbox', 'query', 'west,south,east,north')]],
     ['Source previews', 'GET', '/api/jobs/{id}/source', 'Read the original TIFF or GLB', [job(), combo('Range', 'header', 'bytes=0-16383', false, ['bytes=0-16383', 'bytes=0-65535'])]],
+    ['Source previews', 'GET', '/api/jobs/{id}/raw', 'Download the raw input of a job', [job(), combo('Range', 'header', 'bytes=0-16383', false, ['bytes=0-16383', 'bytes=0-65535'])]],
     ['Source previews', 'GET', '/api/jobs/{id}/source-georef', 'Get original TIFF georeferencing', [job()]],
     ['Source previews', 'GET', '/api/jobs/{id}/source-tileset.json', 'Get original GLB comparison tileset', [job()]],
     ['Map tiles and services', 'GET', '/api/jobs/{id}/3d/tileset.json', 'Read a 3D Tiles manifest', [job()]],
@@ -70,6 +95,13 @@ import { iconSvg } from './icons.js';
     ['Elevation groups', 'GET', '/api/elevation-groups/{groupId}/preview/{kind}/{version}/{z}/{x}/{y}', 'Terrain-RGB tile of a draft preview', [p('groupId', 'path', 'Group UUID', true), p('kind', 'path', '', true, ['dtm', 'dsm', 'dem']), p('version', 'path', 'Preview version', true), ...tile()]],
     ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/publish', 'Freeze the manifest and publish one COG per kind', [p('groupId', 'path', 'Group UUID', true)], 'json', '{\n  \"layers\": {\n    \"dtm\": {\"fileIds\": [\"<west-file-id>\", \"<east-file-id>\"], \"unit\": \"m\", \"heightReference\": \"orthometric\", \"verticalDatum\": \"EGM2008 geoid\"}\n  }\n}'],
     ['Elevation groups', 'GET', '/api/elevation-groups/{groupId}/layers/{kind}/subset', 'Numeric GeoTIFF subset by WGS84 BBOX', [p('groupId', 'path', 'Group UUID', true), p('kind', 'path', '', true, ['dtm', 'dsm', 'dem']), p('bbox', 'query', '106.80,-6.25,106.90,-6.15', true), num('width', 'query', '1024', true, 1, 4096), num('height', 'query', '1024', true, 1, 4096)]],
+    ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/layers/{kind}/subset', 'Download elevation clipped to a polygon', [groupId(), kind()], 'json', json(areaGrid)],
+    ['Elevation groups', 'GET', '/api/elevation-groups/{groupId}/areas', 'List saved areas', [groupId()]],
+    ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/areas', 'Save a named polygon', [groupId()], 'json', json(area)],
+    ['Elevation groups', 'PUT', '/api/elevation-groups/{groupId}/areas/{areaId}', 'Replace a saved area', [groupId(), areaId()], 'json', json(area)],
+    ['Elevation groups', 'DELETE', '/api/elevation-groups/{groupId}/areas/{areaId}', 'Delete a saved area', [groupId(), areaId()]],
+    ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/area-analysis', 'Get statistics, a ZIP bundle, or a DSM minus DTM GeoTIFF', [groupId()], 'json', json({ ...areaGrid, mode: 'statistics', kinds: ['dsm', 'dtm'] })],
+    ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/layers/{kind}/profile', 'Sample an elevation profile along a line', [groupId(), kind()], 'json', json({ width: 512, height: 512, samples: 128, geometry: { type: 'LineString', coordinates: [[106.8, -6.25], [106.9, -6.15]] } })],
     ['Elevation groups', 'POST', '/api/elevation-groups/{groupId}/layers/{kind}/tiles', 'Build Terrain-RGB / Terrarium tiles from a layer', [p('groupId', 'path', 'Group UUID', true), p('kind', 'path', '', true, ['dtm', 'dsm', 'dem'])], 'json', '{\n  "output": "terrain-rgb",\n  "minZoom": 8,\n  "maxZoom": 15,\n  "terrainNoDataHeight": 0,\n  "exportPmtiles": true\n}'],
     ['Elevation groups', 'GET', '/api/elevation-groups/{groupId}/layers/{kind}/cog', 'Read a published mosaic COG', [p('groupId', 'path', 'Group UUID', true), p('kind', 'path', '', true, ['dtm', 'dsm', 'dem']), combo('Range', 'header', 'bytes=0-16383', false, ['bytes=0-16383', 'bytes=0-65535'])]],
   ].map(([group, method, path, summary, parameters = [], body = 'none', example = '']) => ({ group, method, path, summary, parameters, body, example }));

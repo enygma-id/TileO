@@ -17,7 +17,7 @@
 //   is small) before a group is marked ready.
 import { createHash } from 'node:crypto';
 import { open, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { config, toolEnvironment } from './config.js';
 import { run, type RunOptions } from './process.js';
 import { checkDisk } from './resources.js';
@@ -488,8 +488,8 @@ ${options.sources.map(s => `    <ComplexSource>${name(s.path)}<SourceBand>mask,1
 `;
 }
 
-export function maskedVrt(options: { source: string; width: number; height: number; geoTransform: number[]; crsWkt: string; dataType: string; noData: number | 'nan' | null; scale: number; offset: number; unit: string }) {
-  const source = (band: number) => `<SimpleSource><SourceFilename relativeToVRT="0">${xml(options.source)}</SourceFilename><SourceBand>${band}</SourceBand><SrcRect xOff="0" yOff="0" xSize="${options.width}" ySize="${options.height}"/><DstRect xOff="0" yOff="0" xSize="${options.width}" ySize="${options.height}"/></SimpleSource>`;
+export function maskedVrt(options: { source: string; mask?: string; width: number; height: number; geoTransform: number[]; crsWkt: string; dataType: string; noData: number | 'nan' | null; scale: number; offset: number; unit: string }) {
+  const source = (band: number, file = options.source) => vrtBandSource(file, band, options);
   return `<VRTDataset rasterXSize="${options.width}" rasterYSize="${options.height}">
   <SRS>${xml(options.crsWkt)}</SRS>
   <GeoTransform>${options.geoTransform.map(value => value.toPrecision(17)).join(', ')}</GeoTransform>
@@ -499,16 +499,21 @@ export function maskedVrt(options: { source: string; width: number; height: numb
     <Offset>${options.offset}</Offset><Scale>${options.scale}</Scale>
     ${source(1)}
   </VRTRasterBand>
-  <MaskBand><VRTRasterBand dataType="Byte">${source(2)}</VRTRasterBand></MaskBand>
+  <MaskBand><VRTRasterBand dataType="Byte">${options.mask ? source(1, options.mask) : source(2)}</VRTRasterBand></MaskBand>
 </VRTDataset>
 `;
 }
 
-function toolEnv(execution: RunOptions, scratch: string): RunOptions {
+function vrtBandSource(file: string, band: number, size: { width: number; height: number }) {
+  const rect = `xOff="0" yOff="0" xSize="${size.width}" ySize="${size.height}"`;
+  return `<SimpleSource><SourceFilename relativeToVRT="0">${xml(file)}</SourceFilename><SourceBand>${band}</SourceBand><SrcRect ${rect}/><DstRect ${rect}/></SimpleSource>`;
+}
+
+export function toolEnv(execution: RunOptions, scratch: string): RunOptions {
   return { ...execution, env: { ...(execution.env ?? toolEnvironment()), CPL_TMPDIR: scratch, GDAL_TIFF_INTERNAL_MASK: 'YES' } };
 }
 
-async function readWindow(path: string, window: { column: number; row: number; width: number; height: number }, scratch: string, execution: RunOptions) {
+export async function readWindow(path: string, window: { column: number; row: number; width: number; height: number }, scratch: string, execution: RunOptions) {
   const raw = join(scratch, `window-${createHash('sha1').update(`${path}:${window.column}:${window.row}:${Math.random()}`).digest('hex').slice(0, 12)}.bin`);
   await run('gdal_translate', ['-q', '-of', 'ENVI', '-ot', 'Float64', '-co', 'INTERLEAVE=BSQ', '-b', '1', '-b', 'mask', '-srcwin', String(window.column), String(window.row), String(window.width), String(window.height), path, raw], execution);
   const header = raw.replace(/\.bin$/, '.hdr');
@@ -719,27 +724,50 @@ export function parseSubsetSize(width: unknown, height: unknown) {
 export const bboxIntersects = (a: Bbox, b: number[]) => a[0] < b[2]! && b[0]! < a[2] && a[1] < b[3]! && b[1]! < a[3];
 
 export interface SubsetLayer { kind: ElevationKind; dataType: string; noData: number | 'nan' | null; scale: number; offset: number; bandUnit: string; unit: string; heightReference: string; verticalDatum: string | null; bounds: number[] }
+export type SubsetSize = { width: number; height: number };
+
+/** Raw bands written by TileO. Filenames are local to this request's scratch directory. */
+export function rawRasterBand(path: string, band: number, dataType: 'Byte' | 'Float64', width: number) {
+  const bytes = dataType === 'Byte' ? 1 : 8;
+  return `<VRTRasterBand dataType="${dataType}" band="${band}" subClass="VRTRawRasterBand">
+    <SourceFilename relativeToVRT="1">${xml(basename(path))}</SourceFilename>
+    <ImageOffset>0</ImageOffset><PixelOffset>${bytes}</PixelOffset><LineOffset>${width * bytes}</LineOffset><ByteOrder>LSB</ByteOrder>
+  </VRTRasterBand>`;
+}
 
 /**
  * Samples a published COG onto an explicit EPSG:4326 grid whose outer pixel
  * edges match the BBOX. Returns null when no output pixel is valid (HTTP 204).
  */
-export async function buildSubset(cog: string, layer: SubsetLayer, groupId: string, bbox: Bbox, size: { width: number; height: number }, scratch: string, execution: RunOptions): Promise<string | null> {
+export async function buildSubset(cog: string, layer: SubsetLayer, groupId: string, bbox: Bbox, size: SubsetSize, scratch: string, execution: RunOptions, areaMask?: string): Promise<string | null> {
   if (!bboxIntersects(bbox, layer.bounds)) return null;
   const work = toolEnv(execution, scratch);
   const warped = join(scratch, 'subset-warped.tif');
   await run('gdalwarp', ['-q', '-overwrite', '-of', 'GTiff', '-t_srs', 'EPSG:4326', '-te', ...bbox.map(String), '-ts', String(size.width), String(size.height),
     '-r', 'near', '-ovr', 'NONE', '-novshift', '-ot', layer.dataType, '-dstalpha', '-dstnodata', layer.noData === null ? 'None' : gdalNoData(layer.noData),
     '-wo', 'NUM_THREADS=1', '-wm', '64', cog, warped], work);
-  const info = JSON.parse(await run('gdalinfo', ['-json', '-mm', warped], { ...work, capture: true }));
-  const alpha = info.bands?.[1];
-  if (!alpha || !(Number(alpha.computedMax) > 0)) return null;
+  const info = JSON.parse(await run('gdalinfo', ['-json', ...(areaMask ? [] : ['-mm']), warped], { ...work, capture: true }));
+  let mask: string | undefined;
+  if (areaMask) {
+    // Combine the warped validity band with the AOI on the destination grid.
+    // Using 0/1 for the AOI preserves the source's alpha on selected pixels.
+    mask = join(scratch, 'subset-mask.vrt');
+    await writeFile(mask, `<VRTDataset rasterXSize="${size.width}" rasterYSize="${size.height}">
+      <VRTRasterBand dataType="Byte" band="1" subClass="VRTDerivedRasterBand">
+        <PixelFunctionType>mul</PixelFunctionType>
+        ${vrtBandSource(warped, 2, size)}
+        ${vrtBandSource(areaMask, 1, size)}
+      </VRTRasterBand>
+    </VRTDataset>`);
+    const validity = JSON.parse(await run('gdalinfo', ['-json', '-mm', mask], { ...work, capture: true }));
+    if (!(Number(validity.bands?.[0]?.computedMax) > 0)) return null;
+  } else if (!(Number(info.bands?.[1]?.computedMax) > 0)) return null;
   const vrt = join(scratch, 'subset.vrt'), output = join(scratch, 'subset.tif');
-  await writeFile(vrt, maskedVrt({ source: warped, width: size.width, height: size.height, geoTransform: info.geoTransform, crsWkt: info.coordinateSystem.wkt, dataType: layer.dataType, noData: layer.noData, scale: layer.scale, offset: layer.offset, unit: layer.bandUnit }));
+  await writeFile(vrt, maskedVrt({ source: warped, mask, width: size.width, height: size.height, geoTransform: info.geoTransform, crsWkt: info.coordinateSystem.wkt, dataType: layer.dataType, noData: layer.noData, scale: layer.scale, offset: layer.offset, unit: layer.bandUnit }));
   await run('gdal_translate', ['-q', '-of', 'GTiff', '-co', 'COMPRESS=DEFLATE', '-co', `PREDICTOR=${/^Float/.test(layer.dataType) ? 3 : 2}`, '-co', 'TILED=YES', '-co', 'GEOTIFF_VERSION=1.1',
     '-mo', `TILEO_ELEVATION_KIND=${layer.kind}`, '-mo', `TILEO_DECLARED_UNIT=${layer.unit}`, '-mo', `TILEO_HEIGHT_REFERENCE=${layer.heightReference}`,
     ...(layer.verticalDatum ? ['-mo', `TILEO_VERTICAL_DATUM=${layer.verticalDatum}`] : []), '-mo', `TILEO_ELEVATION_GROUP=${groupId}`,
-    '-mo', `TILEO_BBOX=${bbox.join(',')}`, '-mo', 'TILEO_RESAMPLING=nearest', vrt, output], work);
+    '-mo', `TILEO_BBOX=${bbox.join(',')}`, '-mo', 'TILEO_RESAMPLING=nearest', ...(areaMask ? ['-mo', 'TILEO_CLIP=polygon'] : []), vrt, output], work);
   await rm(warped, { force: true }); await rm(vrt, { force: true });
   return output;
 }

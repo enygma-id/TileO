@@ -227,6 +227,10 @@ Use `GET /api/jobs?page=2&pageSize=20&q=jakarta&status=SUCCEEDED&pipeline=elevat
 
 Set the optional `projectName` query parameter on `POST /api/jobs` or the `projectName` JSON field on `POST /api/jobs/from-source` to give the job a display name of up to 100 characters. The response includes `projectName` when supplied. The source filename is retained in `filename`.
 
+Rename an existing job with `PATCH /api/jobs/:id` and a body such as `{"projectName":"Survei Yogyakarta"}`. Send `null` or an empty string to show the filename again. The job's ID and files do not change. Elevation-group jobs are renamed through their group.
+
+Download the untouched input of any job with `GET /api/jobs/:id/raw`. It is sent as `application/octet-stream` with an attachment filename and supports HTTP Range. Use `GET /api/jobs/:id/source` only when you need the GeoTIFF or GLB path that the viewer uses.
+
 Poll a job with `GET /api/jobs/:id` until `status` is `SUCCEEDED`, `FAILED`, or `CANCELLED`.
 
 Vector jobs carry a per-attempt batch summary in `metadata.batch` (also rendered in the UI result line as `batch file|stream … · N features · M batches`, or `fallback …` when the GDAL fallback ran):
@@ -292,6 +296,39 @@ curl --get 'http://localhost:8090/api/elevation-groups/GROUP_ID/layers/dtm/subse
 - `width` and `height` are required positive integers. The output is a single-band GeoTIFF in EPSG:4326 whose outer pixel edges equal the BBOX. Pixels are sampled nearest-neighbour from full resolution, never from overviews. Only horizontal coordinates are transformed (`-novshift`). The band keeps the data type, scale/offset and unit. The internal mask marks valid pixels. Metadata records `TILEO_ELEVATION_KIND`, `TILEO_DECLARED_UNIT`, `TILEO_HEIGHT_REFERENCE`, `TILEO_VERTICAL_DATUM`, `TILEO_BBOX` and `TILEO_RESAMPLING`.
 - `200 image/tiff` when at least one output pixel is valid. With partial coverage the grid still follows the BBOX, and pixels outside the coverage are invalid. `204` with an empty body when the BBOX misses the layer or every pixel of the requested grid is invalid.
 - `400` invalid parameters, `404` unknown group or a kind the group does not have, `409 GROUP_NOT_READY`, `413 SUBSET_TOO_LARGE`, `429 SUBSET_BUSY`, `504 SUBSET_TIMEOUT`. Authentication and the error format are the same as for the rest of the API.
+
+### Areas of Interest (AOI)
+
+In the console, open **Area of Interest** on a ready elevation group. Draw a polygon or import one WGS 84 GeoJSON feature. You can edit or remove vertices, undo changes, inspect the selected layer extent, save the area under a name, and download the boundary or a raster. Select **Elevation profile** to draw a line, see the profile, and download a CSV.
+
+Paths below are relative to `/api/elevation-groups/:groupId`.
+
+| Method and path | JSON input and result |
+| --- | --- |
+| `GET /areas` | Returns the group's saved areas as `{areas: [...]}`. |
+| `POST /areas` | Send `name` and `geometry`. Returns the saved area with its `id` (201). Send the same geometry with a new name to duplicate it. |
+| `PUT /areas/:areaId` | Replace the saved name and geometry. |
+| `DELETE /areas/:areaId` | Delete one saved area (204). |
+| `POST /layers/:kind/subset` | Send `geometry` or `areaId`, plus integer `width` and `height`. Returns the masked, single-band GeoTIFF. Optional `name` sets the output name. |
+| `POST /area-analysis` | Same grid and area fields. Use `mode: "statistics"` or `"bundle"` and a non-empty `kinds` array. Use `mode: "difference"` for a DSM − DTM GeoTIFF. |
+| `POST /layers/:kind/profile` | Send LineString `geometry`, integer `width` and `height`, and optionally `samples` (2–512, default 128). Returns samples with distance in metres, longitude, latitude and elevation in the source unit. |
+
+Send a GeoJSON Polygon or MultiPolygon geometry, Feature, or one-feature FeatureCollection in longitude/latitude order. Close each ring. Holes are supported. Polygon parts and holes must be disjoint at their boundaries. Areas spanning 180° or more in longitude and paths crossing the antimeridian must be split. Each request is limited to 64 KiB and 1,000 positions including ring closures. A group can store 100 saved areas. Raster requests use the same size, concurrency, time and authentication settings as BBOX subsets.
+
+Polygon results use an EPSG:4326 grid covering the polygon's bounding box. A pixel is selected according to its centre. The output GeoTIFF's internal mask excludes pixels outside the polygon, inside its holes, or invalid in the source mosaic. Source type, scale, offset, unit and vertical reference follow the BBOX convention. Statistics use physical values after scale and offset. `validPercent` is the fraction of selected centres with valid, finite elevation, as a percentage. Empty statistics are `null`. Profile elevations are sampled from the nearest result grid cell; grid size therefore affects results. Profile distance and the geometry's area and perimeter are spherical approximations.
+
+A ZIP contains `area.geojson`, `manifest.json` and one `<kind>.tif` per requested layer with coverage. The manifest lists missing layers with `file: null`. Difference requires compatible units and vertical references and matching native pixel spacing, horizontal CRS and grid alignment. It writes physical DSM − DTM values as Float64 where both inputs are valid. File outputs return 204 when there are no valid samples for the requested output.
+
+**Workspace example.** A polygon drawn in a workspace is the same AOI geometry. Read the workspace with `GET /api/workspaces/{workspaceId}`, copy `features[i].geometry` for the polygon, and send it to the group's analysis endpoint:
+
+```bash
+curl -X POST "$TILEO/api/elevation-groups/$GROUP/area-analysis" \
+  -H 'Content-Type: application/json' \
+  -d '{"geometry":{"type":"Polygon","coordinates":[[[110.36,-7.80],[110.38,-7.80],[110.38,-7.78],[110.36,-7.78],[110.36,-7.80]]]},"kinds":["dsm","dtm"],"width":512,"height":512,"mode":"bundle"}' \
+  -o yogyakarta-aoi.zip
+```
+
+The ZIP contains `area.geojson`, `manifest.json` (statistics, grid and CRS), and one GeoTIFF per selected kind. A line drawn in the same workspace uses `POST …/layers/{kind}/profile` and yields the same samples that the console exports as CSV. Save the polygon with `POST …/areas` when it should stay on the group rather than in the workspace.
 
 ### Folders, sidecars, ZIP archives and S3 prefixes
 
@@ -404,3 +441,21 @@ Use the exact format advertised by capabilities: `image/png`, `image/webp`, `ima
 COG preview reads numeric elevations on demand and applies scale/offset, keeping NoData transparent. It uses bounded windows/overviews, nearest-neighbor display sampling and a relative color ramp; it does not convert vertical datums or turn COG into Quantized-Mesh.
 
 Quick Open TIFF accepts `mode=auto|imagery|dem|dsm|dtm`. Auto uses elevation for numeric non-Byte single-band files without a palette; Byte defaults to imagery. Select DEM/DSM/DTM explicitly to preview Byte elevation or specify surface type. Elevation returns `kind=elevation` and `display` with kind, approximate minimum/maximum and declared unit. Colors apply the band scale/offset and exclude NoData; source bytes and vertical reference remain unchanged. Units are not inferred.
+
+## Processed jobs and workspaces
+
+`GET /api/processed-results?type=group&status=READY&q=survey&page=1&pageSize=20` returns `{items, page, pageSize, total}`. Each item contains its original ID, its type (`job` or `group`), and the public record in `item`. Searching for a terrain output or publication job ID returns the group once. The existing jobs endpoint continues to list individual jobs.
+
+In **Processed jobs**, choose **Add to workspace** on a result or open **Workspaces → Create workspace** for an empty map. Choose a saved workspace in the picker, or create one before selecting **Add and open**. The workspace opens inside **Tile Preview**. Use **Point**, **Line** or **Polygon** above the map to draw. Open **Processing Toolbox → Drawings** to edit properties or work with GeoJSON. Use **Save workspace** to persist the camera, drawing properties and layer order. GeoJSON import accepts individual geometries, features and feature collections in WGS84. Select a drawing to export it individually.
+
+Create with `POST /api/workspaces` and a JSON body such as `{"name":"Survey"}`. Read the document with `GET /api/workspaces/{id}`. Change its fields and submit the full document with its current revision to `PUT /api/workspaces/{id}`. A concurrent save returns HTTP 409. The list endpoint includes layer and drawing counts. Deleting a workspace removes only that document.
+
+`GET /api/workspaces?q=survey&filter=drawings&page=1&pageSize=6` searches by name or ID and returns `{workspaces, page, pageSize, total}`. Filters include `all`, `layers`, `drawings` and `empty`. Results are ordered by last update, with ID as the tie breaker. Requests without query parameters return `{workspaces}`.
+
+**More tools** includes Rectangle (two opposite corners), Circle (center and radius point), snapping to saved vertices and Measure. Finish a measurement to see the result, then choose **Save measurement** to turn it into a drawing. From **Processing Toolbox → Drawings**, select a vertex to move it, enter coordinates, or insert an adjacent vertex on the next or previous edge.
+
+Click a drawing on the map or select it under **Processing Toolbox → Drawings**. **Appearance and order** controls visibility, color, opacity, point radius or stroke width, duplication, and order within the same geometry layer. Save the workspace to keep these settings.
+
+**Buffer** uses a saved point or line from the workspace and creates an area drawing. API clients can send `{"geometry":{"type":"Point","coordinates":[106.82,-6.18]},"distanceMeters":50}` to `POST /api/workspaces/buffer`. The response contains `geometry` as a WGS84 Polygon or MultiPolygon. The calculation uses a local metric projection, with distances from 1 to 100,000 metres. Each line vertex must be within 250 km of the center of its bounding box. Workspace geometry limits apply to the result. The calculation leaves the workspace document untouched until it is saved.
+
+For elevation analysis, choose a workspace polygon, select its Elevation Group and layer, and set the output width and height. For API clients, take the polygon's `features[i].geometry` from the workspace and POST `{geometry, kinds:["dsm"], width:512, height:512, mode:"statistics"}` to `/api/elevation-groups/{groupId}/area-analysis`. With a line, submit `{geometry, width:512, height:512, samples:128}` to `/api/elevation-groups/{groupId}/layers/dsm/profile`. Choose layers from the same group for ZIP and DSM − DTM. See [Areas of interest](#areas-of-interest-aoi) for mask and NoData handling.
