@@ -32,10 +32,13 @@
       <span id="notice-message"></span>
       <button id="notice-close" class="notice-close" type="button" aria-label="Dismiss notification"><svg class="icon" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></svg></button>
     </div>
-    <div class="workspace">
-      <div class="sidebar">
+    <div class="workspace" id="workspace-layout">
+      <aside class="console-sidebar" aria-label="Project panel">
+        <div class="sidebar" id="console-sidebar">
         <section class="panel compose">
-          <div class="panel-title"><h2>Create tiles</h2><span class="step">01</span></div>
+          <div class="panel-title"><h2>Create tiles</h2><span id="sidebar-toggle-slot"><button id="sidebar-toggle" class="sidebar-toggle secondary" type="button" aria-controls="console-sidebar" aria-expanded="true" aria-label="Minimize sidebar" title="Minimize sidebar">
+            <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="M9 5v14" /></svg>
+          </button></span></div>
           <form id="job-form">
             <div id="input-source-tabs" class="source-tabs" role="tablist" aria-label="Input source">
               <button id="source-upload-tab" class="source-tab active" type="button" role="tab" aria-selected="true"><svg class="icon icon-fw" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12" /> <path d="m17 8-5-5-5 5" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /></svg> Upload file</button>
@@ -47,7 +50,7 @@
               <span class="eg-toggle-text"><strong>Elevation group</strong><small id="eg-toggle-hint">Combine several DEM / DSM / DTM tiles of one area into one mosaic</small></span>
             </label>
             <div id="eg-create" class="eg-create" hidden>
-              <p class="hint">Each GeoTIFF is checked on upload. Problems such as a missing CRS can be fixed here before publishing. Published groups appear under <strong>Elevation groups</strong>.</p>
+              <p class="hint">Each GeoTIFF is checked on upload. Problems such as a missing CRS can be fixed here before publishing. Published groups appear in <strong>Processed jobs</strong> as Elevation Group cards.</p>
               <div id="eg-start">
                 <label for="eg-name">Project name</label><input id="eg-name" type="text" maxlength="100" autocomplete="off" placeholder="For example: DEMNAS Banten">
                 <label id="eg-drop" class="file-picker eg-drop" for="eg-files">
@@ -264,38 +267,37 @@
             <div id="upload-status" hidden><label for="upload-progress">Uploading <span id="upload-percent">0%</span></label><progress id="upload-progress" max="100" value="0"></progress><button id="abort-upload" class="secondary" type="button">Cancel upload</button></div>
           </form>
         </section>
-        <section id="elevation-groups-panel" class="panel elevation-groups" aria-labelledby="eg-title">
-          <div class="panel-title"><h2 id="eg-title">Elevation groups</h2><span id="eg-count" class="step">0</span></div>
-          <div id="eg-list" aria-live="polite"></div>
-          <nav id="eg-pagination" class="jobs-pagination" aria-label="Elevation group pagination" hidden>
-            <button id="eg-prev" class="pagination-button" type="button">Previous</button>
-            <span id="eg-page" aria-live="polite"></span>
-            <button id="eg-next" class="pagination-button" type="button">Next</button>
+        <section class="panel" id="elevation-groups-panel">
+          <div class="panel-title"><h2>Processed jobs</h2></div>
+          <nav class="result-switch" aria-label="Project views">
+            <button id="results-tab" type="button" aria-controls="result-view" aria-pressed="true">All results</button>
+            <button id="workspaces-tab" type="button" aria-controls="workspace-list" aria-pressed="false">Workspaces</button>
           </nav>
-        </section>
-        <section class="panel">
-          <div class="panel-title"><h2>Processed jobs</h2><span id="job-count" class="step">0</span></div>
-          <p class="hint">Jobs continue in background when page is closed.</p>
+          <div id="workspace-list" hidden></div><div id="result-view">
           <div class="jobs-toolbar">
             <label class="job-search" for="job-search">
               <svg class="icon icon-fw" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></svg>
-              <input id="job-search" type="search" placeholder="Search jobs" autocomplete="off">
+              <input id="job-search" type="search" placeholder="Search by name or ID" aria-label="Search results" maxlength="256" autocomplete="off">
             </label>
-            <span id="jobs-result-count" class="jobs-result-count">0 total</span>
+            <select id="result-type" aria-label="Result type"><option value="">All types</option><option value="job">Job</option><option value="group">Elevation Group</option></select>
+            <select id="result-status" aria-label="Result status"><option value="">All statuses</option><option>DRAFT</option><option>QUEUED</option><option>RUNNING</option><option>PUBLISHING</option><option>READY</option><option>SUCCEEDED</option><option>FAILED</option><option>CANCELLED</option></select><span id="jobs-result-count" class="jobs-result-count" role="status"></span>
           </div>
-          <div id="jobs" aria-live="polite"><p class="empty">Your tile jobs will appear here.</p></div>
-          <div class="jobs-pagination" aria-label="Job list pagination">
+          <div id="processed-cards"><div id="eg-list"></div><div id="jobs" aria-live="polite"><p class="empty">Your tile jobs will appear here.</p></div></div>
+          <div class="jobs-pagination" aria-label="Results pagination">
             <button id="jobs-prev" class="pagination-button" type="button"><svg class="icon" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg> Previous</button>
             <span id="jobs-page" aria-live="polite">Page 1 of 1</span>
             <button id="jobs-next" class="pagination-button" type="button">Next <svg class="icon" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg></button>
           </div>
+          </div>
         </section>
         <details class="panel diagnostics"><summary><svg class="icon" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z" /></svg> Worker and tool status</summary><pre id="tools">Waiting for worker…</pre></details>
         <footer>TileO <span id="app-version">v—</span> · GDAL + Tippecanoe · Single-host processing</footer>
-      </div>
+        </div>
+      </aside>
       <section class="panel preview map-column">
         <div class="panel-header">
           <div class="panel-header-left">
+            <span id="sidebar-reopen" hidden></span>
             <h2>Tile Preview</h2>
             <span id="basemap-label" class="basemap-label" title="No basemap loaded (neutral dark canvas)"><svg class="icon icon-fw" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z" /> <path d="M15 5.764v15" /> <path d="M9 3.236v15" /></svg> No basemap</span>
           </div>
@@ -355,7 +357,7 @@
             <div id="map-layers" class="map-layers-list"></div>
           </section>
         </div>
-        <p class="hint map-hint">Add multiple raster or vector job results as map layers. Elevation, scientific COG, and 3D results use a dedicated preview.</p>
+        <div id="workspace-preview" hidden></div>
       </section>
     </div>
   </main>

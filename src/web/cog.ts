@@ -217,7 +217,7 @@ export async function showOriginalTiff(
   } catch (error) { cleanup(); throw error; }
 }
 
-export async function showCog(map: Map, gl: { addProtocol: (name: string, handler: AddProtocolAction) => void; removeProtocol: (name: string) => void }, job: Job, source = false, url?: string) {
+export async function showCog(map: Map, gl: { addProtocol: (name: string, handler: AddProtocolAction) => void; removeProtocol: (name: string) => void }, job: Job, source = false, url?: string, layerId = 'cog-elevation') {
   const lifetime = new AbortController();
   map.once('remove', () => lifetime.abort());
   const tiff = await fromUrl(url ?? `/api/jobs/${job.id}/${source ? 'source' : 'cog'}`, { allowFullFile: false, blockSize: 65536, cacheSize: 32 } as RemoteSourceOptions & BlockedSourceOptions, lifetime.signal);
@@ -235,7 +235,7 @@ export async function showCog(map: Map, gl: { addProtocol: (name: string, handle
   const minimum = Number(statistics?.STATISTICS_MINIMUM ?? 0) * meta.scale + meta.offset;
   const maximum = Number(statistics?.STATISTICS_MAXIMUM ?? 1) * meta.scale + meta.offset;
   const low = Math.min(minimum, maximum), range = Math.max(1e-9, Math.abs(maximum - minimum));
-  const protocol = `tileo-cog-${job.id}${source ? '-source' : ''}`;
+  const protocol = `tileo-cog-${layerId}-${job.id}${source ? '-source' : ''}`;
   const tileHandler = (dem: boolean): AddProtocolAction => async (request, abort) => {
     const signal = AbortSignal.any([lifetime.signal, abort.signal]); signal.throwIfAborted();
     const match = /\/(\d+)\/(\d+)\/(\d+)$/.exec(request.url);
@@ -282,14 +282,15 @@ export async function showCog(map: Map, gl: { addProtocol: (name: string, handle
     const data = await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer();
     signal.throwIfAborted(); return { data };
   };
-  const demProtocol = `${protocol}-dem`, terrain = job.metadata?.kind === 'elevation';
+  const demProtocol = `${protocol}-dem`, terrain = layerId === 'cog-elevation' && job.metadata?.kind === 'elevation';
+  lifetime.signal.throwIfAborted();
   gl.addProtocol(protocol, tileHandler(false));
   if (terrain) gl.addProtocol(demProtocol, tileHandler(true));
   const cogLegend = elevationLegend({ kind: job.metadata?.kind === 'scientific' ? 'scientific' : job.options.elevationKind ?? 'dem', unit: job.options.elevationUnit, minimum: low, maximum: low + range, terrain, heightReference: job.options.heightReference });
-  if (!source) map.addControl(cogLegend, 'bottom-right');
-  lifetime.signal.addEventListener('abort', () => { try { map.removeControl(cogLegend); } catch { /* map removed */ } gl.removeProtocol(protocol); if (terrain) gl.removeProtocol(demProtocol); }, { once: true });
+  if (!source && layerId === 'cog-elevation') map.addControl(cogLegend, 'bottom-right');
+  lifetime.signal.addEventListener('abort', () => { try { if (map.hasControl(cogLegend)) map.removeControl(cogLegend); } catch { /* map removed */ } gl.removeProtocol(protocol); if (terrain) gl.removeProtocol(demProtocol); }, { once: true });
   lifetime.signal.throwIfAborted();
-  map.addSource('cog-elevation', { type: 'raster', tiles: [`${protocol}://tiles/{z}/{x}/{y}`], tileSize: 256, ...(job.metadata?.bounds ? { bounds: job.metadata.bounds as [number, number, number, number] } : {}) });
-  map.addLayer({ id: 'cog-elevation', type: 'raster', source: 'cog-elevation', paint: { 'raster-resampling': 'nearest', 'raster-fade-duration': 0 } });
+  map.addSource(layerId, { type: 'raster', tiles: [`${protocol}://tiles/{z}/{x}/{y}`], tileSize: 256, ...(job.metadata?.bounds ? { bounds: job.metadata.bounds as [number, number, number, number] } : {}) });
+  map.addLayer({ id: layerId, type: 'raster', source: layerId, paint: { 'raster-resampling': 'nearest', 'raster-fade-duration': 0 } });
   if (terrain) enableTerrain(map, 'cog-dem', demProtocol, job.metadata?.bounds as number[] | undefined, undefined, !source);
 }

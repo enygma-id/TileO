@@ -14,7 +14,7 @@ test('local module scripts and fonts load with a different configured public ori
   const app = await createApp(new Jobs());
   const headers = { host: 'localhost:8092', origin: 'http://localhost:8092' };
   try {
-    for (const url of ['/', '/landing', '/landing-map.js', '/style.css', '/app.js', '/landing-sample.js', '/cog.js', '/icons.js', '/docs', '/docs.css', '/docs-playground.js', '/api-guide', '/openapi.yaml']) {
+    for (const url of ['/', '/landing', '/landing-map.js', '/style.css', '/app.js', '/workspace.js', '/workspace-document.js', '/workspace-drawings.js', '/workspace-layers.js', '/job-map-layer.js', '/landing-sample.js', '/cog.js', '/icons.js', '/docs', '/docs.css', '/docs-playground.js', '/api-guide', '/openapi.yaml']) {
       const response = await app.inject({ url, headers });
       assert.equal(response.statusCode, 200, `${url}: ${response.body.slice(0, 200)}`);
       assert.ok(response.rawPayload.length > 0, url);
@@ -43,7 +43,7 @@ test('local module scripts and fonts load with a different configured public ori
       const path = line.match(/^  (\/[^:]+):$/); if (path) operationPath = path[1]!;
       const method = line.match(/^    (get|post|delete|put|patch):$/); if (method) operations.push(`${method[1]!.toUpperCase()} ${operationPath}`);
     }
-    assert.equal(operations.length, 58);
+    assert.equal(operations.length, 74);
     for (const operation of operations) {
       const separator = operation.indexOf(' ');
       assert.ok(playground.includes(`'${operation.slice(0, separator)}', '${operation.slice(separator + 1)}'`), `${operation} missing from playground`);

@@ -29,11 +29,12 @@ function detailBounds(root: PreviewTile): [[number, number], [number, number]] |
   return bounds;
 }
 
-export function show3dTiles(map: Map, id: string, onError: (message: string) => void, source = false, camera: 'model' | 'archive' | 'fixed' = 'model') {
+function previewLayer(map: Map, id: string, onError: (message: string) => void, source = false, camera: 'model' | 'archive' | 'fixed' | 'workspace' = 'model') {
   const data = `/api/jobs/${id}/${source ? 'source-tileset.json' : '3d/tileset.json'}`;
   const previewManifest = new URL(data, location.href).href;
-  const layer = new Tile3DLayer({
-    id: 'preview-3d-tiles',
+  return new Tile3DLayer({
+    ...(camera === 'workspace' ? { beforeId:'ws-model-'+id } : {}),
+    id: 'preview-3d-tiles-' + id,
     data,
     loadOptions: {
       ...(!source && camera !== 'model' ? {
@@ -59,7 +60,7 @@ export function show3dTiles(map: Map, id: string, onError: (message: string) => 
       tileset: { maximumMemoryUsage: 256, maximumScreenSpaceError: 8,
       throttleRequests: true, maxRequests: 4, memoryAdjustedScreenSpaceError: false } },
     onTilesetLoad: tileset => {
-      if (source) return;
+      if (source || camera === 'workspace') return;
       if (camera !== 'model' && tileset.root) {
         const bounds = detailBounds(tileset.root);
         const view = bounds && map.cameraForBounds(bounds, { padding: 64, maxZoom: 18 });
@@ -77,6 +78,10 @@ export function show3dTiles(map: Map, id: string, onError: (message: string) => 
     },
     onTileError: (_tile, message, url) => onError(`${message || 'Tile request or parsing failed.'}${url ? ` (${url})` : ''}`),
   });
+}
+
+export function show3dTiles(map: Map, id: string, onError: (message: string) => void, source = false, camera: 'model' | 'archive' | 'fixed' | 'workspace' = 'model') {
+  const layer = previewLayer(map, id, onError, source, camera);
   const overlay = new MapLibreOverlay({ interleaved: true, layers: [layer] });
   map.addControl(overlay);
   let removed = false;
@@ -88,4 +93,23 @@ export function show3dTiles(map: Map, id: string, onError: (message: string) => 
   };
   map.once('remove', cleanup);
   return cleanup;
+}
+
+
+export function workspaceModels(map: Map) {
+  const models = new globalThis.Map<string, ReturnType<typeof previewLayer>>();
+  const overlay = new MapLibreOverlay({interleaved:true,layers:[]});
+  map.addControl(overlay);
+  map.once('remove', () => overlay.finalize());
+  return {
+    add(id: string, report: (message:string)=>void) {
+      models.set(id, previewLayer(map,id,report,false,'workspace'));
+    },
+    update(refs: {id:string; visible:boolean; opacity:number}[]) {
+      overlay.setProps({layers: refs.flatMap(ref => {
+        const layer = models.get(ref.id);
+        return layer ? [layer.clone({visible:ref.visible, opacity:ref.opacity})] : [];
+      })});
+    },
+  };
 }

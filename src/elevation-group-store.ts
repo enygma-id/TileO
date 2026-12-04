@@ -3,6 +3,11 @@ import { randomUUID } from 'node:crypto';
 import { JobError, type Job } from './types.js';
 import { httpError, type GroupManifest, type GroupSourceInfo, type KindPlan, type SourceDiagnosis } from './elevation-group.js';
 import type { PrepRecord } from './elevation-prep.js';
+import type { AreaGeometry } from './area-geometry.js';
+
+export interface SavedElevationArea { id: string; name: string; geometry: AreaGeometry; created: string; updated: string }
+type AreaRow = Omit<SavedElevationArea, 'geometry'> & { geometry: string };
+const presentArea = (row: AreaRow): SavedElevationArea => ({ ...row, geometry: JSON.parse(row.geometry) as AreaGeometry });
 
 /** HELD: the bytes are stored but inspection rejected them for a reason the console can repair. */
 export type FileState = 'PENDING' | 'UPLOADING' | 'READY' | 'REJECTED' | 'HELD' | 'PREPARING';
@@ -37,6 +42,9 @@ export class ElevationGroups {
       group_id TEXT NOT NULL REFERENCES elevation_groups(id) ON DELETE CASCADE, file_id TEXT NOT NULL, position INTEGER NOT NULL,
       filename TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'PENDING', stored TEXT, size INTEGER, sha256 TEXT,
       inspection TEXT, code TEXT, error TEXT, updated TEXT NOT NULL, PRIMARY KEY(group_id, file_id)
+    ); CREATE TABLE IF NOT EXISTS elevation_group_areas (
+      group_id TEXT NOT NULL REFERENCES elevation_groups(id) ON DELETE CASCADE, id TEXT NOT NULL, name TEXT NOT NULL,
+      geometry TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL, PRIMARY KEY(group_id, id)
     );`);
     // Columns added after the first release of elevation groups.
     const columns = (table: string) => new Set((db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(column => column.name));
@@ -218,11 +226,40 @@ export class ElevationGroups {
       return { job, jobId: job.id, created: true };
     }).immediate();
   }
+  areas(groupId: string) {
+    return (this.db.prepare('SELECT id, name, geometry, created, updated FROM elevation_group_areas WHERE group_id=? ORDER BY name COLLATE NOCASE, id').all(groupId) as AreaRow[]).map(presentArea);
+  }
+  area(groupId: string, id: string) {
+    const row = this.db.prepare('SELECT id, name, geometry, created, updated FROM elevation_group_areas WHERE group_id=? AND id=?').get(groupId, id) as AreaRow | undefined;
+    return row ? presentArea(row) : undefined;
+  }
+  saveArea(groupId: string, id: string | undefined, name: string, geometry: AreaGeometry) {
+    return this.db.transaction(() => {
+      const group = this.get(groupId);
+      if (!group || group.deleting) throw new JobError('NOT_FOUND', 'Elevation group not found.');
+      const now = new Date().toISOString(), json = JSON.stringify(geometry);
+      if (id) {
+        const result = this.db.prepare('UPDATE elevation_group_areas SET name=?, geometry=?, updated=? WHERE group_id=? AND id=?').run(name, json, now, groupId, id);
+        if (!result.changes) throw new JobError('NOT_FOUND', 'Saved area not found.');
+      } else {
+        const { count } = this.db.prepare('SELECT count(*) AS count FROM elevation_group_areas WHERE group_id=?').get(groupId) as { count: number };
+        if (count >= 100) throw httpError(409, 'AREA_LIMIT', 'This group already has 100 saved areas. Delete one before saving another.');
+        id = randomUUID();
+        this.db.prepare('INSERT INTO elevation_group_areas(group_id,id,name,geometry,created,updated) VALUES (?,?,?,?,?,?)').run(groupId, id, name, json, now, now);
+      }
+      return presentArea(this.db.prepare('SELECT id, name, geometry, created, updated FROM elevation_group_areas WHERE group_id=? AND id=?').get(groupId, id) as AreaRow);
+    }).immediate();
+  }
+  deleteArea(groupId: string, id: string) {
+    const result = this.db.prepare('DELETE FROM elevation_group_areas WHERE group_id=? AND id=?').run(groupId, id);
+    if (!result.changes) throw new JobError('NOT_FOUND', 'Saved area not found.');
+  }
   markDeleting(id: string) { this.db.prepare('UPDATE elevation_groups SET deleting=1, updated=? WHERE id=?').run(new Date().toISOString(), id); }
   remove(id: string) {
     this.db.transaction(() => {
       this.db.prepare('DELETE FROM elevation_group_files WHERE group_id=?').run(id);
       this.db.prepare('DELETE FROM elevation_group_outputs WHERE group_id=?').run(id);
+      this.db.prepare('DELETE FROM elevation_group_areas WHERE group_id=?').run(id);
       this.db.prepare('DELETE FROM elevation_groups WHERE id=?').run(id);
     }).immediate();
   }
