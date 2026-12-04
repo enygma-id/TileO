@@ -4,7 +4,7 @@ This document is generated from committed, exact-version license evidence. It is
 
 > **Certification boundary:** this notice document records evidence, not a blanket permissive-only certification of an image. A release claim additionally requires a final-image SBOM, an `ldd`/`readelf` closure audit and human approval of the documented exceptions listed below.
 
-Generated from committed license evidence · Lockfile SHA-256: `23463f2df7dbf55eacb23cb919453462a4978aa388844ce646aa5374456d000d`
+Generated from committed license evidence · Lockfile SHA-256: `22ba5a78ae3312fbe7131f0bd7993cd563a7397a3fa6969be4caa1b2864ed770`
 
 ## Verification summary
 
@@ -6067,11 +6067,11 @@ The complete list of contributors can be found at:
 - https://github.com/garycourt/uri-js/graphs/contributors
 ````
 
-#### fast-xml-builder (1.3.1)
+#### fast-xml-builder (1.3.2)
 - **Declared License**: `MIT`
 - **Scope**: `runtime`
-- **Verification**: `VERIFIED_UPSTREAM` · tarball SHA-256 `0e9583b397ee65ab8cfd32b2f78461bc7d9d4c2d398a03506f524d1973d7642a`
-- **Notice**: [`third-party/licenses/npm/fast-xml-builder/1.3.1/LICENSE.txt`](third-party/licenses/npm/fast-xml-builder/1.3.1/LICENSE.txt) · SHA-256 `8e75fc0e776c62ccadb8178ece8d3daa9ba7601fb0a49b2dfb0ea9a7a5c0aa07`
+- **Verification**: `VERIFIED_UPSTREAM` · tarball SHA-256 `1dc7f0c683f128759e8bddb74d582239b544632647b5500329d819c5c61af462`
+- **Notice**: [`third-party/licenses/npm/fast-xml-builder/1.3.2/LICENSE.txt`](third-party/licenses/npm/fast-xml-builder/1.3.2/LICENSE.txt) · SHA-256 `8e75fc0e776c62ccadb8178ece8d3daa9ba7601fb0a49b2dfb0ea9a7a5c0aa07`
 
 ````text
 MIT License
@@ -6097,11 +6097,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-#### fast-xml-parser (5.12.0)
+#### fast-xml-parser (5.12.1)
 - **Declared License**: `MIT`
 - **Scope**: `runtime`
-- **Verification**: `VERIFIED_UPSTREAM` · tarball SHA-256 `104218e11e0bb8e2708211c76b649082d940c45149ccd1b4f7da4aafeb397aec`
-- **Notice**: [`third-party/licenses/npm/fast-xml-parser/5.12.0/LICENSE.txt`](third-party/licenses/npm/fast-xml-parser/5.12.0/LICENSE.txt) · SHA-256 `7883225d5e84a6bbb9b170c3d891b4bf6d6259cee869c86bd86381a927071745`
+- **Verification**: `VERIFIED_UPSTREAM` · tarball SHA-256 `b5e1b988bf12a23838b41ab6cae3ef2993f6f8c3482ebac133ab55fa39837016`
+- **Notice**: [`third-party/licenses/npm/fast-xml-parser/5.12.1/LICENSE.txt`](third-party/licenses/npm/fast-xml-parser/5.12.1/LICENSE.txt) · SHA-256 `7883225d5e84a6bbb9b170c3d891b4bf6d6259cee869c86bd86381a927071745`
 
 ````text
 MIT License
@@ -10384,11 +10384,11 @@ Copyright (c) 2014, Mike Adair, Richard Greenwood, Didier Richard, Stephen Irons
  DEALINGS IN THE SOFTWARE._
 ````
 
-#### xml-naming (0.3.0)
+#### xml-naming (0.3.1)
 - **Declared License**: `MIT`
 - **Scope**: `runtime`
-- **Verification**: `VERIFIED_UPSTREAM` · tarball SHA-256 `da0925864bd4c04ef3384e89ef5d4774d82ed6d9fa241519b003ddbcc0effac8`
-- **Notice**: [`third-party/licenses/npm/xml-naming/0.3.0/LICENSE.txt`](third-party/licenses/npm/xml-naming/0.3.0/LICENSE.txt) · SHA-256 `8e75fc0e776c62ccadb8178ece8d3daa9ba7601fb0a49b2dfb0ea9a7a5c0aa07`
+- **Verification**: `VERIFIED_UPSTREAM` · tarball SHA-256 `d0edd031bfa8d34164c1f4fa82568538dc00dba7db7ced471480f02952fcbdac`
+- **Notice**: [`third-party/licenses/npm/xml-naming/0.3.1/LICENSE.txt`](third-party/licenses/npm/xml-naming/0.3.1/LICENSE.txt) · SHA-256 `8e75fc0e776c62ccadb8178ece8d3daa9ba7601fb0a49b2dfb0ea9a7a5c0aa07`
 
 ````text
 MIT License

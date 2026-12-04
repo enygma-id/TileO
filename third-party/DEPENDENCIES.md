@@ -2,10 +2,10 @@
 
 This inventory is generated from the committed `package-lock.json` and `third-party/MANIFEST.json`. It lists **285 non-root entries** (direct, transitive, development and platform-optional packages).
 
-- `package-lock.json` SHA-256: `23463f2df7dbf55eacb23cb919453462a4978aa388844ce646aa5374456d000d`
+- `package-lock.json` SHA-256: `22ba5a78ae3312fbe7131f0bd7993cd563a7397a3fa6969be4caa1b2864ed770`
 - Runtime entries: **223** · runtime-optional: **5** · development: **57**
 - Notice evidence: **249** verified from exact upstream tarballs · **36** metadata-only · **0** failed
-- Verification date: 2026-12-01 (scripts/verify-npm-notices.js@1)
+- Verification date: 2026-12-04 (scripts/verify-npm-notices.js@1)
 
 > Metadata-only entries have no LICENSE/COPYING/NOTICE file in the exact tarball. They are not represented as verified upstream license files and require review before a strict release claim. Development-only entries are not shipped in the runtime image.
 
@@ -209,8 +209,8 @@ This inventory is generated from the committed `package-lock.json` and `third-pa
 | `fast-json-stringify` | 7.1.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `fast-querystring` | 1.1.2 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `fast-uri` | 4.2.3 | `BSD-3-Clause` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
-| `fast-xml-builder` | 1.3.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
-| `fast-xml-parser` | 5.12.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
+| `fast-xml-builder` | 1.3.2 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
+| `fast-xml-parser` | 5.12.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `fastify` | 5.12.8 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `fastify-plugin` | 6.0.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `fastq` | 1.20.3 | `ISC` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
@@ -306,7 +306,7 @@ This inventory is generated from the committed `package-lock.json` and `third-pa
 | `vt-pbf/node_modules/pbf` | 3.3.0 | `BSD-3-Clause` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `web-worker` | 1.5.0 | `Apache-2.0` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `wkt-parser` | 1.9.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
-| `xml-naming` | 0.3.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
+| `xml-naming` | 0.3.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `xml-utils` | 1.10.2 | `CC0-1.0` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `yauzl` | 3.4.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `yazl` | 3.3.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
