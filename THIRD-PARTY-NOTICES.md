@@ -4,7 +4,7 @@ This document is generated from committed, exact-version license evidence. It is
 
 > **Certification boundary:** this notice document records evidence, not a blanket permissive-only certification of an image. A release claim additionally requires a final-image SBOM, an `ldd`/`readelf` closure audit and human approval of the documented exceptions listed below.
 
-Generated from committed license evidence · Lockfile SHA-256: `22ba5a78ae3312fbe7131f0bd7993cd563a7397a3fa6969be4caa1b2864ed770`
+Generated from committed license evidence · Lockfile SHA-256: `ce6f7827c413c0fb15e7e73202da89feda50c38cfaa367764b738bf47594b5bc`
 
 ## Verification summary
 
@@ -9582,11 +9582,11 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ````
 
-#### semver (7.8.5)
+#### semver (7.8.6)
 - **Declared License**: `ISC`
 - **Scope**: `runtime`
-- **Verification**: `VERIFIED_UPSTREAM` · tarball SHA-256 `d85045d4300d7d57c891336b95df532e73f34c22ffcd222452b6d08b9d127d5d`
-- **Notice**: [`third-party/licenses/npm/semver/7.8.5/LICENSE.txt`](third-party/licenses/npm/semver/7.8.5/LICENSE.txt) · SHA-256 `4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b`
+- **Verification**: `VERIFIED_UPSTREAM` · tarball SHA-256 `c6584c324e8b1e5d0403c6c16ee2b25dd61567c13f0449a58820350c21cd71bf`
+- **Notice**: [`third-party/licenses/npm/semver/7.8.6/LICENSE.txt`](third-party/licenses/npm/semver/7.8.6/LICENSE.txt) · SHA-256 `4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b`
 
 ````text
 The ISC License

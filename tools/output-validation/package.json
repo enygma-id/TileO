@@ -5,7 +5,9 @@
   "description": "Isolated development validators; never installed in the TileO runtime image",
   "overrides": {
     "sharp": "0.35.5",
-    "minimatch": "11.0.10"
+    "minimatch": "11.0.10",
+    "archiver-utils": "5.0.2",
+    "glob": "15.0.5"
   },
   "dependencies": {
     "@mapbox/vector-tile": "3.0.0",

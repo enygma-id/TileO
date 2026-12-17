@@ -83,7 +83,7 @@ function unlockLocalDatasetPicker() {
   const picker = element('dataset-picker'); picker.classList.remove('production-locked');
   picker.querySelector('strong')!.textContent = 'Choose a dataset';
   const description = picker.querySelector('span:not(.file-icon)');
-  if (description) description.innerHTML = 'GeoTIFF, GeoJSON, GeoPackage, Shapefile (.zip),<br>FlatGeobuf, 3D model (.glb), or 3D Tiles (.zip)';
+  if (description) description.innerHTML = 'GeoTIFF, GeoJSON, GeoPackage, Shapefile (.zip),<br>FlatGeobuf, 3D model (.glb, .b3dm), or 3D Tiles (.zip)';
   const submit = element<HTMLButtonElement>('submit');
   submit.innerHTML = 'Create tile job <svg class="icon" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <path d="m10 8 4 4-4 4" /></svg>';
   submit.title = '';
@@ -260,7 +260,7 @@ function updateDatasetFormState(file?: DatasetRef, detectedKind?: FileInspection
   const vectorGroup = element('vector-options-group');
   const rasterGroup = element('raster-options-group');
   const modelGroup = element('model3d-options-group');
-  const model3d = file?.name.toLowerCase().endsWith('.glb') ?? false;
+  const model3d = /\.(glb|b3dm)$/i.test(file?.name ?? '');
   const archive3d = detectedKind === 'model3d';
   const any3d = model3d || archive3d;
   const candidate = !!file && !any3d && !!selectedInspection?.elevationCandidate;
@@ -1158,12 +1158,16 @@ element('file').addEventListener('change', () => {
       notice('Convert this model to a self-contained GLB with npm run model3d:convert, then upload the GLB. Keep any companion files beside the source model for conversion.');
       return;
     }
-    if (file.name.toLowerCase().endsWith('.glb')) {
+    if (/\.(glb|b3dm)$/i.test(file.name)) {
       recommendedSettings = null;
       element('tip-box').hidden = true;
       element<HTMLInputElement>('model-latitude').value = '';
       element<HTMLInputElement>('model-longitude').value = '';
       element<HTMLInputElement>('model-height').value = '';
+      if (/\.b3dm$/i.test(file.name)) {
+        element('model-location-note').textContent = 'Enter placement manually. TileO uses the embedded GLB geometry to make a new tileset.';
+        return;
+      }
       element('model-location-note').textContent = 'Reading location metadata…';
       element<HTMLButtonElement>('submit').disabled = true;
       void readModelLocation(file).then(result => {
@@ -1367,7 +1371,7 @@ element('job-form').addEventListener('submit', async event => {
   const localFile = element<HTMLInputElement>('file').files?.[0];
   const file: DatasetRef | undefined = inputSourceMode === 's3' ? remoteDataset : localFile;
   if (!file || uploading) { if (inputSourceMode === 's3') notice('Inspect an S3 object before creating the job.'); return; }
-  if (!file.name.toLowerCase().endsWith('.glb') && !['.mbtiles', '.pmtiles'].includes(file.name.slice(file.name.lastIndexOf('.')).toLowerCase()) && !inspectionId) { notice('Inspect the selected dataset before creating its job.'); return; }
+  if (!/\.(glb|b3dm)$/i.test(file.name) && !['.mbtiles', '.pmtiles'].includes(file.name.slice(file.name.lastIndexOf('.')).toLowerCase()) && !inspectionId) { notice('Inspect the selected dataset before creating its job.'); return; }
   if (selectedInspection?.elevationCandidate && !field('raster-purpose')) { notice('Choose whether this single-band numeric raster is imagery, elevation, or a scientific raster.'); return; }
   if (selectedInspection?.elevationCandidate && field('raster-purpose') === 'elevation' && field('elevation-output') !== 'cog' && !selectedInspection.unit && field('elevation-unit') === 'unknown') { notice('This TIFF does not declare elevation units. Confirm meters or international feet before creating terrain.'); return; }
   if (selectedInspection?.elevationCandidate && field('raster-purpose') === 'elevation' && field('elevation-output') !== 'cog') {
@@ -1387,7 +1391,7 @@ element('job-form').addEventListener('submit', async event => {
   const options = encoded ? {
     pipeline: 'scientific', scientificOutput: 'encoded-tiles', preset: field('encoded-preset'), bands,
     minZoom: Number(field('min-zoom')), maxZoom: Number(field('max-zoom')), exportPmtiles: field('export-pmtiles') === 'yes',
-  } : file.name.toLowerCase().endsWith('.glb') ? {
+  } : /\.(glb|b3dm)$/i.test(file.name) ? {
     latitude: Number(field('model-latitude')),
     longitude: Number(field('model-longitude')),
     height: Number(field('model-height')),
@@ -1718,7 +1722,7 @@ function getJobDownloadOptions(job: Job): DownloadOption[] {
     if (formats.includes('b3dm')) {
       options.push({ format: 'b3dm', label: 'B3DM (3D Tiles 1.0)', extension: 'zip', icon: 'box-archive' });
     }
-    options.push({ format: 'glb', label: 'Original GLB', extension: 'glb', icon: 'cube' });
+    options.push({ format: 'glb', label: /\.b3dm$/i.test(job.filename) ? 'Extracted GLB' : 'Original GLB', extension: 'glb', icon: 'cube' });
     options.push({ format: 'gltf', label: 'glTF 2.0 (ZIP)', extension: 'zip', icon: 'file-zipper' });
   } else if (job.metadata?.kind === 'elevation' && job.options.elevationOutput !== 'cog') {
     options.push({ format: 'cog', label: 'Elevation COG (TIFF)', extension: 'tif', icon: 'mountain' });
@@ -1787,7 +1791,7 @@ function renderJobs(jobs?: Job[]) {
       ? (job.options.elevationOutput === 'cog' ? 'Elevation COG' : `COG + ${job.options.elevationOutput}`)
       : job.options.pipeline === 'scientific'
         ? (job.options.scientificOutput === 'encoded-tiles' ? 'Encoded raster PNG' : 'Scientific COG')
-        : job.options.model3dArchive || job.filename.toLowerCase().endsWith('.glb') ? '3D Tiles' : '';
+        : job.options.model3dArchive || /\.(glb|b3dm)$/i.test(job.filename) ? '3D Tiles' : '';
     const summary = document.createElement('div'); summary.className = 'job-facts';
     const source = job.source?.kind === 's3' ? 'S3' : job.source?.kind === 'url' ? 'URL' : '';
     if (kind) summary.append(textNode('span', kind));

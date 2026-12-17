@@ -9,6 +9,7 @@ import { run } from '../process.js';
 import { JobError, parseOptions } from '../types.js';
 import { GLB_MAX_JSON_BYTES, glbJsonSizeError } from '../glb-limits.js';
 import { readGltfCompanion } from '../model3d-package.js';
+import { b3dmGlbRange, extractB3dmGlb } from '../b3dm.js';
 
 const options = parseOptions({ latitude: 0, longitude: 0, height: 0 }, true);
 
@@ -140,7 +141,8 @@ test('B3DM uses content.uri and aligns both tile and embedded GLB without traili
       const tileset = JSON.parse(await readFile(join(output, 'legacy-b3dm/tileset.json'), 'utf8'));
       assert.equal(tileset.root.content.uri, 'tiles/model.b3dm');
       assert.equal(tileset.root.content.url, undefined);
-      const bytes = await readFile(join(output, 'legacy-b3dm', tileset.root.content.uri));
+      const tile = join(output, 'legacy-b3dm', tileset.root.content.uri);
+      const bytes = await readFile(tile);
       assert.equal(bytes.length % 8, 0);
       assert.equal(bytes.readUInt32LE(8), bytes.length);
       const offset = 28 + bytes.readUInt32LE(12) + bytes.readUInt32LE(16) + bytes.readUInt32LE(20) + bytes.readUInt32LE(24);
@@ -150,6 +152,14 @@ test('B3DM uses content.uri and aligns both tile and embedded GLB without traili
       const model = JSON.parse(bytes.toString('utf8', offset + 20, offset + 20 + jsonLength));
       assert.equal(model.asset.generator, label);
       assert.equal(bytes.toString('ascii', offset + 24 + jsonLength, offset + 28 + jsonLength), 'BIN\0');
+      const standalone = join(dir, `${label}.b3dm`);
+      const extracted = join(dir, `${label}-extracted.glb`);
+      await writeFile(standalone, bytes);
+      await extractB3dmGlb(standalone, extracted, AbortSignal.timeout(10_000));
+      assert.deepEqual(await readFile(extracted), bytes.subarray(offset));
+      assert.equal((await build3dTiles(extracted, join(dir, `${label}-reimport`), options)).triangles, 2);
+      await writeFile(standalone, bytes.subarray(0, bytes.length - 1));
+      await assert.rejects(b3dmGlbRange(standalone), { code: 'INVALID_INPUT' });
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

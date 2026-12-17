@@ -1,3 +1,4 @@
+import { extractB3dmGlb, isStandaloneModel } from './b3dm.js';
 import { buildEncodedRaster } from './encoded-raster.js';
 import { randomUUID } from 'node:crypto';
 import { mkdir, rename, rm, open, readdir, writeFile, readFile } from 'node:fs/promises';
@@ -41,7 +42,8 @@ const heartbeat = setInterval(() => {
 
 async function execute(job: Job) {
   const scratch = join(config.data, 'scratch', `${job.id}-${job.attempt}`);
-  const model3d = job.input.endsWith('.glb');
+  const model3d = isStandaloneModel(job.input);
+  const b3dm = job.input.endsWith('.b3dm');
   const elevation = job.options.pipeline === 'elevation';
   const scientific = job.options.pipeline === 'scientific';
   const archive3d = job.options.model3dArchive;
@@ -172,9 +174,16 @@ async function execute(job: Job) {
     if (model3d) {
       jobs.update(job.id, 'Validating GLB and placing 3D model', 10);
       await checkDisk(job.size);
+      const modelInput = b3dm ? join(scratch, 'source.glb') : input;
+      if (b3dm) {
+        await extractB3dmGlb(input, modelInput, abort.signal);
+        await check();
+        abort.signal.throwIfAborted();
+        await checkDisk(job.size);
+      }
       const resultPath = join(scratch, 'model3d-result.json');
       try {
-        await run(process.execPath, [fileURLToPath(new URL('./model3d-cli.js', import.meta.url)), input, staged, JSON.stringify(job.options), String(config.memoryBytes), resultPath], execution);
+        await run(process.execPath, [fileURLToPath(new URL('./model3d-cli.js', import.meta.url)), modelInput, staged, JSON.stringify(job.options), String(config.memoryBytes), resultPath], execution);
       } catch (error) {
         if (error instanceof JobError && error.code === 'TOOL_FAILED') {
           const detail = JSON.parse(await readFile(resultPath, 'utf8').catch(() => '{}')) as { error?: { code: string; message: string } };
@@ -189,6 +198,7 @@ async function execute(job: Job) {
       await writeFile(execution.log, `Validated self-contained GLB. ${result.primitives} mesh primitive(s), ${result.triangles} triangle(s).\nPlaced at ${result.latitude}, ${result.longitude}, ${result.height} m WGS84 ellipsoid height; anchor ${result.anchor}; heading ${result.heading}°, pitch ${result.pitch}°, roll ${result.roll}°; scale ${result.scale}.\nCreated and structurally validated 3D Tiles 1.1 package${result.formats.includes('b3dm') ? ' plus B3DM compatibility output' : ''}: ${result.tiles} tile(s), ${result.lodLevels} LOD level(s), strategy ${result.strategy}.\n`);
       jobs.update(job.id, 'Validating output before publication', 95);
       const validation = await validatePublication(staged, 'model3d', scratch, execution);
+      if (b3dm) await rename(modelInput, join(staged, 'source.glb'));
       await rename(staged, final);
       published = jobs.finish(job.id, job.attempt, owner, outputName, { ...result, validation });
       if (!published) throw new JobError('CANCELLED', 'Publication cancelled because the job or worker ownership changed.');

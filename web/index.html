@@ -150,8 +150,8 @@
             <label id="dataset-picker" class="file-picker" for="file">
               <span class="file-icon"><svg class="icon" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 13v8" /> <path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242" /> <path d="m8 17 4-4 4 4" /></svg></span>
               <strong>Choose a dataset</strong>
-              <span>GeoTIFF, GeoJSON, GeoPackage, Shapefile (.zip),<br>FlatGeobuf, 3D model (.glb), or 3D Tiles (.zip)</span>
-              <input id="file" type="file" accept=".tif,.tiff,.geojson,.json,.geojsonl,.gpkg,.fgb,.zip,.png,.jpg,.jpeg,.webp,.jp2,.img,.vrt,.kml,.glb" required disabled>
+              <span>GeoTIFF, GeoJSON, GeoPackage, Shapefile (.zip),<br>FlatGeobuf, 3D model (.glb, .b3dm), or 3D Tiles (.zip)</span>
+              <input id="file" type="file" accept=".tif,.tiff,.geojson,.json,.geojsonl,.gpkg,.fgb,.zip,.png,.jpg,.jpeg,.webp,.jp2,.img,.vrt,.kml,.glb,.b3dm" required disabled>
             </label>
             <div id="file-info" class="selected-file" hidden>
               <span class="selected-file-icon" aria-hidden="true"><svg class="icon" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span>
@@ -181,7 +181,7 @@
             <p class="hint" id="zoom-note">Recommended: <strong>10–14</strong> for dense vector parcels, <strong>18–20</strong> for raster imagery.</p></div>
 
             <div id="model3d-options-group" class="dataset-options-group" hidden>
-              <div class="group-header"><strong>3D model placement</strong><span class="group-badge">GLB → 3D Tiles</span></div>
+              <div class="group-header"><strong>3D model placement</strong><span class="group-badge">GLB / B3DM → 3D Tiles</span></div>
               <p class="hint">Coordinates use WGS84. Height is meters above the WGS84 ellipsoid; GLB dimensions are meters.</p>
               <p class="hint">Large models are split into spatial tiles with automatic LOD; small models stay as one tile. Completed jobs include modern 3D Tiles 1.1 and an optional B3DM compatibility download for older viewers.</p>
               <p class="hint" id="model-location-note">Choose a GLB to read its location metadata.</p>
@@ -189,7 +189,7 @@
               <div class="row"><div><label for="model-height">Ellipsoid height (m)</label><input id="model-height" type="number" step="any" min="-12000" max="100000" placeholder="Required" disabled></div><div><label for="model-heading">Heading (° clockwise from north)</label><input id="model-heading" type="number" step="any" min="-360" max="360" value="0" disabled></div></div>
               <label for="model-b3dm">Compatibility output</label>
               <select id="model-b3dm" disabled><option value="yes" selected>B3DM ZIP — include 3D Tiles 1.0 compatibility</option><option value="no">None — 3D Tiles 1.1 only</option></select>
-              <p class="hint">B3DM is enabled by default for GLB jobs. It creates a separate compatibility ZIP and uses additional processing time and disk space.</p>
+              <p class="hint">B3DM is enabled by default for 3D model jobs. It creates a separate compatibility ZIP and uses additional processing time and disk space.</p>
               <details><summary>Advanced placement</summary><div class="row"><div><label for="model-anchor">Anchor point</label><select id="model-anchor" disabled><option value="base" selected>Center of base</option><option value="origin">Model origin</option><option value="center">Model center</option></select></div><div><label for="model-scale">Scale</label><input id="model-scale" type="number" step="any" min="0.001" max="1000" value="1" disabled></div></div><div class="row"><div><label for="model-pitch">Pitch (°)</label><input id="model-pitch" type="number" step="any" min="-180" max="180" value="0" disabled></div><div><label for="model-roll">Roll (°)</label><input id="model-roll" type="number" step="any" min="-180" max="180" value="0" disabled></div></div><p class="hint">Use scale only when the source units are not meters.</p></details>
             </div>
 

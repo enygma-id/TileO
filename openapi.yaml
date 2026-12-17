@@ -411,7 +411,7 @@ paths:
         - in: query
           name: options
           required: false
-          description: 'URL-encoded JSON options. GLB requires latitude, longitude and WGS84 ellipsoid height; exportB3dm=true adds a 3D Tiles 1.0 B3DM compatibility package. Elevation GeoTIFF uses pipeline=elevation, rasterPurpose=elevation, elevationOutput=cog, terrain-rgb or terrarium, elevationKind=dem/dsm/dtm, elevationUnit=unknown/m/ft, heightReference=unknown/ellipsoid/orthometric. A non-height single-band numeric TIFF uses pipeline=scientific and rasterPurpose=scientific to produce a lossless COG. Terrain requires explicit units/reference and terrainNoDataHeight in meters, and accepts minZoom/maxZoom. See API.md for constraints. Other inputs use 2D tiling options (minZoom, maxZoom, tileFormat, quality, sourceCrs, layer, vectorPreset, vectorEngine, includeProperties, maxTileBytes, maxTileFeatures). Preserve with >100k features requires minZoom >= 10. exportPmtiles=true adds a PMTiles archive to imagery/vector or terrain output.'
+          description: 'URL-encoded JSON options. GLB and standalone B3DM require latitude, longitude and WGS84 ellipsoid height; standalone B3DM uses its embedded GLB and generates a new tileset. exportB3dm=true adds a 3D Tiles 1.0 B3DM compatibility package. Elevation GeoTIFF uses pipeline=elevation, rasterPurpose=elevation, elevationOutput=cog, terrain-rgb or terrarium, elevationKind=dem/dsm/dtm, elevationUnit=unknown/m/ft, heightReference=unknown/ellipsoid/orthometric. A non-height single-band numeric TIFF uses pipeline=scientific and rasterPurpose=scientific to produce a lossless COG. Terrain requires explicit units/reference and terrainNoDataHeight in meters, and accepts minZoom/maxZoom. See API.md for constraints. Other inputs use 2D tiling options (minZoom, maxZoom, tileFormat, quality, sourceCrs, layer, vectorPreset, vectorEngine, includeProperties, maxTileBytes, maxTileFeatures). Preserve with >100k features requires minZoom >= 10. exportPmtiles=true adds a PMTiles archive to imagery/vector or terrain output.'
           schema: { type: string }
       requestBody:
         required: false
@@ -630,7 +630,7 @@ paths:
     get:
       tags: [Source previews]
       summary: Read the original uploaded TIFF or GLB
-      description: Streams the original elevation GeoTIFF, imagery TIFF or GLB with HTTP Range support. Archived (.zip) inputs are not served here; use source-preview for those.
+      description: Streams the original elevation GeoTIFF, imagery TIFF or GLB with HTTP Range support. For standalone B3DM this serves the extracted GLB. Archived (.zip) inputs are not served here; use source-preview for those.
       parameters:
         - { $ref: '#/components/parameters/JobId' }
         - { in: header, name: Range, schema: { type: string, example: 'bytes=0-16383' } }

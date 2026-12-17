@@ -2,10 +2,10 @@
 
 This inventory is generated from the committed `package-lock.json` and `third-party/MANIFEST.json`. It lists **285 non-root entries** (direct, transitive, development and platform-optional packages).
 
-- `package-lock.json` SHA-256: `22ba5a78ae3312fbe7131f0bd7993cd563a7397a3fa6969be4caa1b2864ed770`
+- `package-lock.json` SHA-256: `ce6f7827c413c0fb15e7e73202da89feda50c38cfaa367764b738bf47594b5bc`
 - Runtime entries: **223** · runtime-optional: **5** · development: **57**
 - Notice evidence: **249** verified from exact upstream tarballs · **36** metadata-only · **0** failed
-- Verification date: 2026-12-04 (scripts/verify-npm-notices.js@1)
+- Verification date: 2026-12-17 (scripts/verify-npm-notices.js@1)
 
 > Metadata-only entries have no LICENSE/COPYING/NOTICE file in the exact tarball. They are not represented as verified upstream license files and require review before a strict release claim. Development-only entries are not shipped in the runtime image.
 
@@ -286,7 +286,7 @@ This inventory is generated from the committed `package-lock.json` and `third-pa
 | `safe-regex2` | 5.1.2 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `safe-stable-stringify` | 2.5.0 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `secure-json-parse` | 4.1.1 | `BSD-3-Clause` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
-| `semver` | 7.8.5 | `ISC` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
+| `semver` | 7.8.6 | `ISC` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `set-cookie-parser` | 3.1.3 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `setimmediate` | 1.0.5 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |
 | `snappyjs` | 0.6.1 | `MIT` | runtime | `verified_upstream_tarball` | `LICENSE.txt` |

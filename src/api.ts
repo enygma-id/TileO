@@ -19,6 +19,7 @@ import { addGltfCompanion, model3dPackageInfo, model3dPackageReadme, readGltfCom
 import { capabilities, tileMime, wmtsException } from './wmts.js';
 import { terrainGrid } from './elevation.js';
 import { inspect } from './inspect.js';
+import { b3dmGlbRange, isStandaloneModel } from './b3dm.js';
 import { inspectTilesetArchive, rejectLooseTileset, tilesetArchiveMime } from './tileset-archive.js';
 import { sourcePreview } from './source-preview.js';
 import { run } from './process.js';
@@ -624,11 +625,11 @@ export async function createApp(jobs = new Jobs()) {
     const filename = req.query.filename;
     if (!filename || filename.length > 200 || /[\\/\x00-\x1f]/.test(filename)) throw new JobError('INVALID_INPUT', 'Invalid filename.');
     const extension = extname(filename).toLowerCase();
-    const allowed = ['.tif','.tiff','.geojson','.json','.geojsonl','.gpkg','.fgb','.zip','.png','.jpg','.jpeg','.webp','.jp2','.img','.vrt','.kml','.mbtiles','.pmtiles','.glb'];
-    if (!allowed.includes(extension)) throw new JobError('INVALID_INPUT', 'Supported inputs: GeoTIFF, GeoJSON, GeoPackage, FlatGeobuf, Shapefile (.zip), MBTiles, PMTiles, GLB, 3D Tiles (.zip), or other geospatial rasters/vectors.');
+    const allowed = ['.tif','.tiff','.geojson','.json','.geojsonl','.gpkg','.fgb','.zip','.png','.jpg','.jpeg','.webp','.jp2','.img','.vrt','.kml','.mbtiles','.pmtiles','.glb','.b3dm'];
+    if (!allowed.includes(extension)) throw new JobError('INVALID_INPUT', 'Supported inputs: GeoTIFF, GeoJSON, GeoPackage, FlatGeobuf, Shapefile (.zip), MBTiles, PMTiles, GLB, B3DM, 3D Tiles (.zip), or other geospatial rasters/vectors.');
     if (!(req.body instanceof Readable)) throw new JobError('INVALID_INPUT', 'Send the file as application/octet-stream.');
     let options;
-    try { options = parseOptions(JSON.parse(req.query.options ?? '{}'), extension === '.glb'); } catch (e) { if (e instanceof JobError) throw e; throw new JobError('INVALID_OPTIONS', 'Options must be valid JSON.'); }
+    try { options = parseOptions(JSON.parse(req.query.options ?? '{}'), isStandaloneModel(filename)); } catch (e) { if (e instanceof JobError) throw e; throw new JobError('INVALID_OPTIONS', 'Options must be valid JSON.'); }
     if (options.encoding) throw new JobError('INVALID_OPTIONS', 'Inspect the COG first and provide its inspectionId to create an encoded raster job.');
     const length = Number(req.headers['content-length'] ?? 0);
     if (length > config.uploadBytes) throw new JobError('UPLOAD_LIMIT', 'The file exceeds the upload limit.');
@@ -648,6 +649,7 @@ export async function createApp(jobs = new Jobs()) {
       await pipeline(req.body, meter, createWriteStream(temp, { flags: 'wx' }));
       if (!size || (length && size !== length)) throw new JobError('INVALID_INPUT', 'The upload was empty or incomplete.');
       await rejectLooseTileset(temp, filename, size);
+      if (extension === '.b3dm') await b3dmGlbRange(temp);
       if (extension === '.zip') {
         const archive = await inspectTilesetArchive(temp, AbortSignal.timeout(config.timeout * 1000));
         if (archive) {
@@ -672,7 +674,7 @@ export async function createApp(jobs = new Jobs()) {
     const job = jobById(req.params.id);
     if (job.options.pipeline === 'elevation-group') throw httpError(409, 'GROUP_OWNED_JOB', 'This job publishes an elevation group. Delete the group with DELETE /api/elevation-groups/{groupId} to remove its sources, outputs and job together.');
     if (['QUEUED', 'RUNNING'].includes(job.status)) throw new JobError('INVALID_STATE', 'Running or queued jobs cannot be deleted.');
-    const model3d = job.input.endsWith('.glb') || job.options.model3dArchive;
+    const model3d = isStandaloneModel(job.input) || job.options.model3dArchive;
     const outputDir = join(config.data, 'output', job.output ?? `${job.id}-${job.attempt}`);
     evictTileDbPrefix(outputDir);
     await Promise.all([
@@ -759,6 +761,9 @@ export async function createApp(jobs = new Jobs()) {
     };
   });
   const artifact = (id: string) => { const job = jobById(id); if (job.status !== 'SUCCEEDED' || !job.output) throw new JobError('INVALID_STATE', 'The job has no completed artifact.'); return { job, path: join(config.data, 'output', job.output) }; };
+  const modelSource = (job: Job, path: string) => job.input.endsWith('.b3dm')
+    ? join(path, 'source.glb')
+    : join(config.data, 'input', job.input);
   let comparing = 0;
   app.get<{ Params: { id: string }; Querystring: { bbox?: string } }>('/api/jobs/:id/source-preview', async (req, reply) => {
     const { job } = artifact(req.params.id);
@@ -772,7 +777,7 @@ export async function createApp(jobs = new Jobs()) {
   });
   app.get<{ Params: { id: string } }>('/api/jobs/:id/source-tileset.json', async req => {
     const { job, path } = artifact(req.params.id);
-    if (!job.input.endsWith('.glb')) throw new JobError('NOT_FOUND', 'This job has no GLB source.');
+    if (!isStandaloneModel(job.input)) throw new JobError('NOT_FOUND', 'This job has no GLB source.');
     const result = JSON.parse(await readFile(join(path, 'tileset.json'), 'utf8'));
     return { asset: { version: '1.1' }, geometricError: 0, root: { boundingVolume: result.root.boundingVolume, transform: result.root.transform, geometricError: 0, content: { uri: 'source' } } };
   });
@@ -789,13 +794,13 @@ export async function createApp(jobs = new Jobs()) {
       const file = join(config.data, 'input', job.input);
       return reply.type('application/zip').header('Content-Disposition', disposition(`${sourceBase}.zip`)).header('Content-Length', (await stat(file)).size).send(createReadStream(file));
     }
-    if (job.input.endsWith('.glb')) {
+    if (isStandaloneModel(job.input)) {
       if (req.query.file === 'glb') {
-        const source = join(config.data, 'input', job.input);
+        const source = modelSource(job, path);
         return reply.type('model/gltf-binary').header('Content-Disposition', disposition(`${sourceBase}.glb`)).header('Content-Length', (await stat(source)).size).send(createReadStream(source));
       }
       if (req.query.file === 'gltf') {
-        const source = join(config.data, 'input', job.input);
+        const source = modelSource(job, path);
         const companion = await readGltfCompanion(source);
         const zip = new ZipFile();
         addGltfCompanion(zip, source, companion);
@@ -841,10 +846,10 @@ export async function createApp(jobs = new Jobs()) {
       const file = join(path, 'scientific.tif');
       return reply.type('image/tiff').header('Content-Disposition', disposition(`${sourceBase}-scientific.tif`)).header('Content-Length', (await stat(file)).size).send(createReadStream(file));
     }
-    if (job.input.endsWith('.glb') || job.options.pipeline === 'elevation' || job.options.pipeline === 'elevation-group' || job.options.exportPmtiles) {
+    if (isStandaloneModel(job.input) || job.options.pipeline === 'elevation' || job.options.pipeline === 'elevation-group' || job.options.exportPmtiles) {
       const zip = new ZipFile();
-      if (job.input.endsWith('.glb')) {
-        const source = join(config.data, 'input', job.input);
+      if (isStandaloneModel(job.input)) {
+        const source = modelSource(job, path);
         const companion = await readGltfCompanion(source);
         zip.addFile(source, 'models/original.glb', { compress: false });
         addGltfCompanion(zip, source, companion, 'models/');
@@ -855,13 +860,14 @@ export async function createApp(jobs = new Jobs()) {
         for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
           const file = join(directory, entry.name);
           if (relative(path, file).replaceAll('\\', '/') === 'legacy-b3dm') continue;
+          if (directory === path && entry.name === 'source.glb' && job.input.endsWith('.b3dm')) continue;
           if (entry.isDirectory()) await addDirectory(file);
           else zip.addFile(file, relative(path, file).replaceAll('\\', '/'), { compress: !/\.(glb|b3dm|bin|tif|mbtiles|pmtiles)$/.test(entry.name) });
         }
       };
       await addDirectory(path);
       zip.end();
-      return reply.type('application/zip').header('Content-Disposition', disposition(`${sourceBase}-${job.options.pipeline === 'elevation' ? 'elevation' : job.options.pipeline === 'elevation-group' ? 'elevation-group' : job.input.endsWith('.glb') ? '3dtiles' : 'tiles'}.zip`)).send(zip.outputStream);
+      return reply.type('application/zip').header('Content-Disposition', disposition(`${sourceBase}-${job.options.pipeline === 'elevation' ? 'elevation' : job.options.pipeline === 'elevation-group' ? 'elevation-group' : isStandaloneModel(job.input) ? '3dtiles' : 'tiles'}.zip`)).send(zip.outputStream);
     }
     return reply.type('application/octet-stream').header('Content-Disposition', disposition(`${sourceBase}.mbtiles`)).header('Content-Length', (await stat(path)).size).send(createReadStream(path));
   });
@@ -894,10 +900,11 @@ export async function createApp(jobs = new Jobs()) {
     return sendFileRange(reply, join(config.data, 'input', job.input), mime, range);
   };
   app.get<{ Params: { id: string } }>('/api/jobs/:id/source', async (req, reply) => {
-    const { job } = artifact(req.params.id);
+    const { job, path } = artifact(req.params.id);
+    if (job.input.endsWith('.b3dm')) return sendFileRange(reply, modelSource(job, path), 'model/gltf-binary', req.headers.range);
     const isTiff = /\.tiff?$/i.test(job.filename);
-    if (job.options.pipeline !== 'elevation' && job.options.pipeline !== 'scientific' && !job.input.endsWith('.glb') && !isTiff) throw new JobError('NOT_FOUND', 'Use source-preview for imagery and vector sources.');
-    return sendOriginal(job, reply, job.input.endsWith('.glb') ? 'model/gltf-binary' : 'image/tiff', req.headers.range);
+    if (job.options.pipeline !== 'elevation' && job.options.pipeline !== 'scientific' && !isStandaloneModel(job.input) && !isTiff) throw new JobError('NOT_FOUND', 'Use source-preview for imagery and vector sources.');
+    return sendOriginal(job, reply, isStandaloneModel(job.input) ? 'model/gltf-binary' : 'image/tiff', req.headers.range);
   });
   // Raw data: the untouched input of any job, as a download. Available whatever the job status.
   app.get<{ Params: { id: string } }>('/api/jobs/:id/raw', async (req, reply) => {
@@ -955,7 +962,7 @@ export async function createApp(jobs = new Jobs()) {
       if (!stats?.isFile()) throw new JobError('NOT_FOUND', '3D Tiles file not found.');
       return reply.type(mime).header('X-Content-Type-Options', 'nosniff').header('Content-Length', stats.size).send(createReadStream(file));
     }
-    if (!job.input.endsWith('.glb') || !/^(?:tileset\.json|model\.glb|tiles\/[a-z0-9-]+\.glb)$/.test(name)) throw new JobError('NOT_FOUND', '3D Tiles file not found.');
+    if (!isStandaloneModel(job.input) || !/^(?:tileset\.json|model\.glb|tiles\/[a-z0-9-]+\.glb)$/.test(name)) throw new JobError('NOT_FOUND', '3D Tiles file not found.');
     const file = name === 'tileset.json' ? join(path, 'tileset.json') : name === 'model.glb' ? join(path, 'model.glb') : join(path, 'tiles', basename(name));
     try { return reply.type(name.endsWith('.glb') ? 'model/gltf-binary' : 'application/json').header('Content-Length', (await stat(file)).size).send(createReadStream(file)); }
     catch { throw new JobError('NOT_FOUND', '3D Tiles file not found.'); }
@@ -999,7 +1006,7 @@ export async function createApp(jobs = new Jobs()) {
   const tileEtag = (scope: string, data: Buffer) => `"${createHash('sha1').update(scope).update(data).digest('hex').slice(0, 27)}"`;
   const sendTile = async (id: string, coords: string[], reply: import('fastify').FastifyReply) => {
     const { path, job } = artifact(id);
-    if (job.input.endsWith('.glb') || job.options.model3dArchive) throw new JobError('NOT_FOUND', 'This job contains 3D Tiles.');
+    if (isStandaloneModel(job.input) || job.options.model3dArchive) throw new JobError('NOT_FOUND', 'This job contains 3D Tiles.');
     if ((job.options.pipeline === 'elevation' && !['terrain-rgb', 'terrarium'].includes(job.options.elevationOutput!)) || (job.options.pipeline === 'scientific' && !job.options.encoding)) throw new JobError('NOT_FOUND', 'This COG job has no PNG tiles.');
     if (coords.some(s => !/^\d+$/.test(s))) throw new JobError('INVALID_INPUT', 'Invalid tile coordinates.');
     const [z, x, y] = coords.map(Number) as [number, number, number];
@@ -1035,7 +1042,7 @@ export async function createApp(jobs = new Jobs()) {
         q.set(name, value);
       }
     }
-    if (job.input.endsWith('.glb') || job.options.model3dArchive || job.options.pipeline === 'scientific' || (job.options.pipeline === 'elevation' && !['terrain-rgb', 'terrarium'].includes(job.options.elevationOutput!))) return fail('This job has no WMTS tiles.');
+    if (isStandaloneModel(job.input) || job.options.model3dArchive || job.options.pipeline === 'scientific' || (job.options.pipeline === 'elevation' && !['terrain-rgb', 'terrarium'].includes(job.options.elevationOutput!))) return fail('This job has no WMTS tiles.');
     for (const name of ['SERVICE', 'REQUEST']) if (!q.get(name)) return fail(`Missing ${name}.`, 'MissingParameterValue', name.toLowerCase());
     if (q.get('SERVICE')!.toUpperCase() !== 'WMTS') return fail('Use SERVICE=WMTS.', 'InvalidParameterValue', 'service');
     if (q.get('REQUEST')!.toLowerCase() === 'getcapabilities') {
