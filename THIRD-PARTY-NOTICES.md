@@ -4,7 +4,7 @@ This document is generated from committed, exact-version license evidence. It is
 
 > **Certification boundary:** this notice document records evidence, not a blanket permissive-only certification of an image. A release claim additionally requires a final-image SBOM, an `ldd`/`readelf` closure audit and human approval of the documented exceptions listed below.
 
-Generated from committed license evidence · Lockfile SHA-256: `22ba5a78ae3312fbe7131f0bd7993cd563a7397a3fa6969be4caa1b2864ed770`
+Generated from committed license evidence · Lockfile SHA-256: `7b3504fdf4381d5fc30f88f806a7a4d359e707c224a374d016eae9064a774efd`
 
 ## Verification summary
 
@@ -4624,11 +4624,11 @@ MIT License
     SOFTWARE
 ````
 
-#### @types/node (24.19.2)
+#### @types/node (24.19.4)
 - **Declared License**: `MIT`
 - **Scope**: `runtime`
-- **Verification**: `VERIFIED_UPSTREAM` · tarball SHA-256 `e01cc90bdafb14295f15a8dfbcddd37834250e9dfab4763ff686fb751915d9ce`
-- **Notice**: [`third-party/licenses/npm/@types/node/24.19.2/LICENSE.txt`](third-party/licenses/npm/@types/node/24.19.2/LICENSE.txt) · SHA-256 `c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383`
+- **Verification**: `VERIFIED_UPSTREAM` · tarball SHA-256 `8690bfe81dcd0dd4c62284edd4ab0526be15dae1d6654a7d652c5ccaf2288a27`
+- **Notice**: [`third-party/licenses/npm/@types/node/24.19.4/LICENSE.txt`](third-party/licenses/npm/@types/node/24.19.4/LICENSE.txt) · SHA-256 `c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383`
 
 ````text
 MIT License
@@ -9582,11 +9582,11 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ````
 
-#### semver (7.8.5)
+#### semver (7.8.6)
 - **Declared License**: `ISC`
 - **Scope**: `runtime`
-- **Verification**: `VERIFIED_UPSTREAM` · tarball SHA-256 `d85045d4300d7d57c891336b95df532e73f34c22ffcd222452b6d08b9d127d5d`
-- **Notice**: [`third-party/licenses/npm/semver/7.8.5/LICENSE.txt`](third-party/licenses/npm/semver/7.8.5/LICENSE.txt) · SHA-256 `4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b`
+- **Verification**: `VERIFIED_UPSTREAM` · tarball SHA-256 `c6584c324e8b1e5d0403c6c16ee2b25dd61567c13f0449a58820350c21cd71bf`
+- **Notice**: [`third-party/licenses/npm/semver/7.8.6/LICENSE.txt`](third-party/licenses/npm/semver/7.8.6/LICENSE.txt) · SHA-256 `4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b`
 
 ````text
 The ISC License
@@ -11496,11 +11496,11 @@ These entries are part of the source build and test toolchain, not the runtime i
 }
 ````
 
-#### @playwright/test (1.65.0)
+#### @playwright/test (1.65.2)
 - **Declared License**: `Apache-2.0`
 - **Verification**: `VERIFIED_UPSTREAM`
-- **Notice**: [`third-party/licenses/npm/@playwright/test/1.65.0/LICENSE.txt`](third-party/licenses/npm/@playwright/test/1.65.0/LICENSE.txt) · SHA-256 `45873d00a0dd243596deb4aa23b2493b3d1f0671921bf2538ea431d7380220eb`
-- **Notice**: [`third-party/licenses/npm/@playwright/test/1.65.0/NOTICE.txt`](third-party/licenses/npm/@playwright/test/1.65.0/NOTICE.txt) · SHA-256 `6d602191187b35b9b01d2cffa01c8469c2c8d9de8a96f1bf868e0f264f51c81d`
+- **Notice**: [`third-party/licenses/npm/@playwright/test/1.65.2/LICENSE.txt`](third-party/licenses/npm/@playwright/test/1.65.2/LICENSE.txt) · SHA-256 `45873d00a0dd243596deb4aa23b2493b3d1f0671921bf2538ea431d7380220eb`
+- **Notice**: [`third-party/licenses/npm/@playwright/test/1.65.2/NOTICE.txt`](third-party/licenses/npm/@playwright/test/1.65.2/NOTICE.txt) · SHA-256 `6d602191187b35b9b01d2cffa01c8469c2c8d9de8a96f1bf868e0f264f51c81d`
 
 ````text
 Apache License
@@ -21900,10 +21900,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-#### fast-check (4.10.2)
+#### fast-check (4.11.0)
 - **Declared License**: `MIT`
 - **Verification**: `VERIFIED_UPSTREAM`
-- **Notice**: [`third-party/licenses/npm/fast-check/4.10.2/LICENSE.txt`](third-party/licenses/npm/fast-check/4.10.2/LICENSE.txt) · SHA-256 `b2bd24f5c975f659433271170b17e0a769b12ef8065bbca6dcd5511d57e94ce0`
+- **Notice**: [`third-party/licenses/npm/fast-check/4.11.0/LICENSE.txt`](third-party/licenses/npm/fast-check/4.11.0/LICENSE.txt) · SHA-256 `b2bd24f5c975f659433271170b17e0a769b12ef8065bbca6dcd5511d57e94ce0`
 
 ````text
 MIT License
@@ -21929,11 +21929,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-#### playwright (1.65.0)
+#### playwright (1.65.2)
 - **Declared License**: `Apache-2.0`
 - **Verification**: `VERIFIED_UPSTREAM`
-- **Notice**: [`third-party/licenses/npm/playwright/1.65.0/LICENSE.txt`](third-party/licenses/npm/playwright/1.65.0/LICENSE.txt) · SHA-256 `45873d00a0dd243596deb4aa23b2493b3d1f0671921bf2538ea431d7380220eb`
-- **Notice**: [`third-party/licenses/npm/playwright/1.65.0/NOTICE.txt`](third-party/licenses/npm/playwright/1.65.0/NOTICE.txt) · SHA-256 `6d602191187b35b9b01d2cffa01c8469c2c8d9de8a96f1bf868e0f264f51c81d`
+- **Notice**: [`third-party/licenses/npm/playwright/1.65.2/LICENSE.txt`](third-party/licenses/npm/playwright/1.65.2/LICENSE.txt) · SHA-256 `45873d00a0dd243596deb4aa23b2493b3d1f0671921bf2538ea431d7380220eb`
+- **Notice**: [`third-party/licenses/npm/playwright/1.65.2/NOTICE.txt`](third-party/licenses/npm/playwright/1.65.2/NOTICE.txt) · SHA-256 `6d602191187b35b9b01d2cffa01c8469c2c8d9de8a96f1bf868e0f264f51c81d`
 
 ````text
 Apache License
@@ -22148,11 +22148,11 @@ This software contains code derived from the Puppeteer project (https://github.c
 available under the Apache 2.0 license (https://github.com/puppeteer/puppeteer/blob/master/LICENSE).
 ````
 
-#### playwright-core (1.65.0)
+#### playwright-core (1.65.2)
 - **Declared License**: `Apache-2.0`
 - **Verification**: `VERIFIED_UPSTREAM`
-- **Notice**: [`third-party/licenses/npm/playwright-core/1.65.0/LICENSE.txt`](third-party/licenses/npm/playwright-core/1.65.0/LICENSE.txt) · SHA-256 `45873d00a0dd243596deb4aa23b2493b3d1f0671921bf2538ea431d7380220eb`
-- **Notice**: [`third-party/licenses/npm/playwright-core/1.65.0/NOTICE.txt`](third-party/licenses/npm/playwright-core/1.65.0/NOTICE.txt) · SHA-256 `6d602191187b35b9b01d2cffa01c8469c2c8d9de8a96f1bf868e0f264f51c81d`
+- **Notice**: [`third-party/licenses/npm/playwright-core/1.65.2/LICENSE.txt`](third-party/licenses/npm/playwright-core/1.65.2/LICENSE.txt) · SHA-256 `45873d00a0dd243596deb4aa23b2493b3d1f0671921bf2538ea431d7380220eb`
+- **Notice**: [`third-party/licenses/npm/playwright-core/1.65.2/NOTICE.txt`](third-party/licenses/npm/playwright-core/1.65.2/NOTICE.txt) · SHA-256 `6d602191187b35b9b01d2cffa01c8469c2c8d9de8a96f1bf868e0f264f51c81d`
 
 ````text
 Apache License
