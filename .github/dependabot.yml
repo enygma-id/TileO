@@ -18,11 +18,17 @@ updates:
     directory: /tools/output-validation
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    # Validator updates share a lockfile and the same conformance job.
+    open-pull-requests-limit: 1
   - package-ecosystem: github-actions
     groups:
       codeql:
         patterns:
+          - "github/codeql-action/*"
+      workflow-actions:
+        patterns:
+          - "*"
+        exclude-patterns:
           - "github/codeql-action/*"
     directory: /
     schedule:
