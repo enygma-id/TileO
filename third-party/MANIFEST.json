@@ -2,7 +2,7 @@
   "project": "TileO",
   "source": "TileO committed repository inventory",
   "reference_lockfile": "package-lock.json",
-  "reference_lockfile_sha256": "22ba5a78ae3312fbe7131f0bd7993cd563a7397a3fa6969be4caa1b2864ed770",
+  "reference_lockfile_sha256": "ce6f7827c413c0fb15e7e73202da89feda50c38cfaa367764b738bf47594b5bc",
   "package_count": 285,
   "notice_source": "THIRD-PARTY-NOTICES.md",
   "meaning": "Full declared npm inventory with upstream notice evidence. metadata_only_no_license_file entries are explicitly identified and are not represented as verified upstream license files.",
@@ -8582,24 +8582,24 @@
     {
       "package_path": "node_modules/semver",
       "name": "semver",
-      "version": "7.8.5",
+      "version": "7.8.6",
       "declared_license": "ISC",
       "notice_license": "ISC",
       "notice_source": "package/LICENSE",
       "notice_sha256": "4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b",
-      "notice_file": "third-party/licenses/npm/semver/7.8.5/LICENSE.txt",
+      "notice_file": "third-party/licenses/npm/semver/7.8.6/LICENSE.txt",
       "dev": false,
       "optional": false,
-      "integrity": "sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==",
-      "resolved": "https://registry.npmjs.org/semver/-/semver-7.8.5.tgz",
+      "integrity": "sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==",
+      "resolved": "https://registry.npmjs.org/semver/-/semver-7.8.6.tgz",
       "evidence": "Notice text collected in the TileO third-party license archive; completeness of the version-specific upstream LICENSE/NOTICE and copyright notices remains subject to independent release-time verification",
       "verification_status": "named_license_notice_collected_unverified",
       "scope": "runtime",
       "upstream_verification": {
         "status": "verified_upstream_tarball",
         "verifier": "scripts/verify-npm-notices.js@1",
-        "verified_at": "2026-11-11",
-        "tarball_sha256": "d85045d4300d7d57c891336b95df532e73f34c22ffcd222452b6d08b9d127d5d",
+        "verified_at": "2026-12-17",
+        "tarball_sha256": "c6584c324e8b1e5d0403c6c16ee2b25dd61567c13f0449a58820350c21cd71bf",
         "package_json_license": "ISC",
         "files": [
           {
@@ -8609,7 +8609,7 @@
             "bytes": 765
           }
         ],
-        "note": "corpus matches upstream tarball"
+        "note": "corpus updated (1 mismatch)"
       }
     },
     {
@@ -9508,7 +9508,7 @@
   ],
   "npm_verification": {
     "verifier": "scripts/verify-npm-notices.js@1",
-    "verified_at": "2026-12-04",
+    "verified_at": "2026-12-17",
     "method": "Exact tarball from package-lock resolved URL; sha512 integrity checked; LICENSE/COPYING/NOTICE extracted and hashed.",
     "package_count": 285,
     "verified_upstream_tarball": 249,
